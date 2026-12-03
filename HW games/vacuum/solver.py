@@ -124,6 +124,35 @@ def dfs(start, actions_order=ACTION_ORDERS["suck_first"]):
     return reconstruct(parent, None, expanded, False, t0)
 
 
+def dls(start, limit=2, actions_order=ACTION_ORDERS["suck_first"]):
+    """DLS (Depth-Limited Search): Tìm kiếm theo chiều sâu với giới hạn độ sâu (mặc định lim = 2)."""
+    t0 = time.time()
+    best_depth = {start: 0}
+    parent = {start: None}
+    stack = [(start, 0)]
+    expanded = []
+
+    while stack:
+        state, depth = stack.pop()
+        if best_depth.get(state, 10 ** 9) < depth:
+            continue
+        expanded.append((state, depth))
+        if goal_test(state):
+            return reconstruct(parent, state, expanded, True, t0)
+        if depth >= limit:
+            continue
+
+        for act in reversed(actions_order):
+            nxt = get_next_state(state, act)
+            nd = depth + 1
+            if nxt not in best_depth or best_depth[nxt] > nd:
+                best_depth[nxt] = nd
+                parent[nxt] = (state, act)
+                stack.append((nxt, nd))
+
+    return reconstruct(parent, None, expanded, False, t0)
+
+
 def ucs(start, actions_order=ACTION_ORDERS["suck_first"]):
     """
     UCS (Uniform Cost Search):

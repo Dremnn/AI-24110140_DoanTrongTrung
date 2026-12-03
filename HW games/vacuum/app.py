@@ -10,21 +10,28 @@ import pygame
 from common.ui import (
     WINDOW_W, WINDOW_H, LEFT_W, RIGHT_W, CENTER_X, CENTER_W, RIGHT_X,
     BG, PANEL_BG, CARD_BG, LINE, TEXT, MUTED,
-    CYAN, CYAN_BG, PURPLE, PURPLE_BG, GOLD, GOLD_BG, GREEN, GREEN_BG,
-    AMBER, AMBER_BG, RED, RED_BG,
+    CYAN, CYAN_BG, PURPLE, PURPLE_BG, GOLD, GOLD_BG, PINK, PINK_BG,
+    GREEN, GREEN_BG, AMBER, AMBER_BG, RED, RED_BG,
     Button, Slider, load_font, draw_aa_circle, draw_aa_ellipse, ease_in_out
 )
 from vacuum.solver import (
     ACTION_ORDERS, ACTION_COSTS, ACTION_VI,
-    bfs, dfs, ucs, calculate_cost
+    bfs, dfs, dls, ucs, calculate_cost
 )
+
+ALGO_THEME = {
+    "BFS": (CYAN, CYAN_BG),
+    "DFS": (PURPLE, PURPLE_BG),
+    "DLS": (PINK, PINK_BG),
+    "UCS": (GOLD, GOLD_BG),
+}
 
 DUST_COLOR = (217, 119, 6)
 DUST_GLOW = (245, 158, 11)
 
 
 def describe_state(s):
-    return f"Robot ở phòng {'AB'[s[0]]}  •  A: {'Bẩn' if s[1] else 'Sạch'}  |  B: {'Bẩn' if s[2] else 'Sạch'}"
+    return f"Bot:{'AB'[s[0]]} | A:{'Bẩn' if s[1] else 'Sạch'} B:{'Bẩn' if s[2] else 'Sạch'}"
 
 
 def draw_mini_rooms(surf, state, x, y, font, highlight=False):
@@ -70,11 +77,12 @@ class VacuumApp:
         self.f_tiny = load_font(11, "bold")
         self.f_room = load_font(22, "bold")
 
-        self.algo = "BFS"  # "BFS" | "DFS" | "UCS"
+        self.algo = "BFS"  # "BFS" | "DFS" | "DLS" | "UCS"
+        self.dls_limit = 2
         self.priority_mode = "suck_first"
         self.start = (0, 1, 1)
         self.state = self.start
-        self.compare_cache = {"BFS": None, "DFS": None, "UCS": None}
+        self.compare_cache = {"BFS": None, "DFS": None, "DLS": None, "UCS": None}
 
         rng = random.Random(42)
         self.dust_Layout = [
@@ -83,23 +91,24 @@ class VacuumApp:
         ]
 
         # Nút điều hướng quay lại Menu
-        self.b_back = Button((20, 16, 120, 36), "⬅ Menu", MUTED, CARD_BG)
+        self.b_back = Button((20, 16, 100, 36), "⬅ Menu", MUTED, CARD_BG)
 
-        # Nút chọn 3 thuật toán
-        self.b_bfs = Button((20, 92, 80, 38), "BFS", CYAN, CYAN_BG)
-        self.b_dfs = Button((110, 92, 80, 38), "DFS", PURPLE, PURPLE_BG)
-        self.b_ucs = Button((200, 92, 80, 38), "UCS", GOLD, GOLD_BG)
+        # Nút chọn 4 thuật toán
+        self.b_bfs = Button((20, 92, 60, 38), "BFS", CYAN, CYAN_BG)
+        self.b_dfs = Button((86, 92, 60, 38), "DFS", PURPLE, PURPLE_BG)
+        self.b_dls = Button((152, 92, 60, 38), "DLS", PINK, PINK_BG)
+        self.b_ucs = Button((218, 92, 60, 38), "UCS", GOLD, GOLD_BG)
 
-        self.b_prio_suck = Button((20, 176, 260, 36), "Ưu tiên: Hút bụi (Suck) trước", GREEN, GREEN_BG)
-        self.b_prio_move = Button((20, 218, 260, 36), "Ưu tiên: Di chuyển (L/R) trước", AMBER, AMBER_BG)
+        self.b_prio_suck = Button((20, 182, 260, 36), "Ưu tiên: Suck", GREEN, GREEN_BG)
+        self.b_prio_move = Button((20, 224, 260, 36), "Ưu tiên: Left / Right", AMBER, AMBER_BG)
 
         self.speed = Slider((20, 314, 260, 10), 1, 100, 55, GREEN)
 
-        self.b_random = Button((20, 368, 260, 40), "Môi trường ngẫu nhiên", AMBER, AMBER_BG)
-        self.b_robot = Button((20, 416, 260, 40), "Đổi phòng xuất phát Robot", CYAN, CYAN_BG)
-        self.b_run = Button((20, 474, 260, 46), "Bắt đầu chạy", GREEN, GREEN_BG)
-        self.b_pause = Button((20, 528, 125, 40), "Tạm dừng", CYAN, CYAN_BG)
-        self.b_reset = Button((155, 528, 125, 40), "Đặt lại", RED, RED_BG)
+        self.b_random = Button((20, 362, 260, 40), "Ngẫu nhiên", AMBER, AMBER_BG)
+        self.b_robot = Button((20, 410, 260, 40), "Đổi phòng Robot", CYAN, CYAN_BG)
+        self.b_run = Button((20, 468, 260, 46), "Bắt đầu chạy", GREEN, GREEN_BG)
+        self.b_pause = Button((20, 522, 125, 40), "Tạm dừng", CYAN, CYAN_BG)
+        self.b_reset = Button((155, 522, 125, 40), "Đặt lại", RED, RED_BG)
 
         self.sparkles = []
         self.time_sec = 0.0
@@ -135,9 +144,9 @@ class VacuumApp:
         self.sparkles.clear()
 
         if clear_cache:
-            self.compare_cache = {"BFS": None, "DFS": None, "UCS": None}
+            self.compare_cache = {"BFS": None, "DFS": None, "DLS": None, "UCS": None}
 
-        self.status = "Sẵn sàng — Click vào phòng A/B để thêm hoặc xóa bụi, rồi bấm Bắt đầu chạy."
+        self.status = "Sẵn sàng (Click phòng A/B để chỉnh bụi)"
 
     def add_log(self, title, subtitle="", state=None, hl=False):
         self.log.append((title, subtitle, state, hl))
@@ -166,15 +175,17 @@ class VacuumApp:
             self.result = bfs(self.start, order)
         elif self.algo == "DFS":
             self.result = dfs(self.start, order)
+        elif self.algo == "DLS":
+            self.result = dls(self.start, self.dls_limit, order)
         else:  # UCS
             self.result = ucs(self.start, order)
 
         self.compare_cache[self.algo] = self.result
         self.mode = "search"
-        prio_txt = "Suck -> Left -> Right" if self.priority_mode == "suck_first" else "Left -> Right -> Suck"
-        cost_txt = f" (Tổng chi phí: {self.result['total_cost']})" if self.result["found"] else ""
-        self.add_log(f"Bắt đầu duyệt {self.algo}", f"Thứ tự: {prio_txt}{cost_txt}", None, True)
-        self.status = f"{self.algo}: Đang mở rộng không gian trạng thái..."
+        prio_txt = "Suck -> L -> R" if self.priority_mode == "suck_first" else "L -> R -> Suck"
+        cost_txt = f" • Cost: {self.result['total_cost']}" if self.result["found"] else ""
+        self.add_log(f"Duyệt {self.algo}", f"{prio_txt}{cost_txt}", None, True)
+        self.status = f"{self.algo}: Đang tìm..."
 
     def begin_solve_step(self, step_index):
         acts = self.result["actions"]
@@ -188,14 +199,15 @@ class VacuumApp:
         was_dirty = self.step_from_state[1 + room_idx] == 1
         self.sucking_room = room_idx if (self.active_action == "Suck" and was_dirty) else -1
         step_cost = ACTION_COSTS.get(self.active_action, 1)
+        cum_cost = calculate_cost(acts[:step_index + 1])
 
         self.add_log(
-            f"Bước {step_index + 1}: {ACTION_VI[self.active_action]}",
-            f"{describe_state(self.step_to_state)}  (Cost: {step_cost})",
+            f"Bước {step_index + 1}: {self.active_action}",
+            f"{describe_state(self.step_to_state)} (+{step_cost} | Tổng: {cum_cost})",
             self.step_to_state,
             True,
         )
-        self.status = f"Đang thực hiện Bước {step_index + 1}/{len(acts)}: {ACTION_VI[self.active_action]} (Chi phí={step_cost})"
+        self.status = f"Bước {step_index + 1}/{len(acts)}: {self.active_action} (+{step_cost} | Tổng: {cum_cost})"
 
     def update(self, dt):
         self.time_sec += dt
@@ -231,16 +243,18 @@ class VacuumApp:
                         self.robot_x = self.room_center_x(self.start[0])
                         acts = self.result["actions"]
                         cost = self.result["total_cost"]
-                        plan_str = " -> ".join(acts) if acts else "Đã sạch sẵn"
-                        self.add_log("Tìm thấy đích!", f"Kế hoạch: {plan_str} • Chi phí = {cost}", None, True)
+                        plan_str = " -> ".join(acts) if acts else "Đã sạch"
+                        self.add_log("Tìm thấy đích!", f"{plan_str} • Cost = {cost}", None, True)
                         if len(acts) > 0:
                             self.begin_solve_step(0)
                         else:
                             self.mode = "done"
-                            self.status = "Hoàn thành! Cả 2 phòng đã sạch ngay từ đầu (0 hành động)."
+                            self.status = "Đã sạch (0 bước)"
                     else:
                         self.mode = "done"
-                        self.status = "Không tìm thấy lời giải."
+                        lim_txt = f" (lim={self.dls_limit})" if self.algo == "DLS" else ""
+                        self.status = f"{self.algo}: Không tìm thấy{lim_txt}"
+                        self.add_log("Không tìm thấy", f"Duyệt {len(exp)} node", None, True)
                     break
 
         elif self.mode == "solve":
@@ -263,7 +277,7 @@ class VacuumApp:
                 else:
                     self.active_action = None
                     self.mode = "done"
-                    self.status = f"Hoàn thành! {self.algo} dọn sạch cả 2 phòng sau {len(acts)} hành động (Tổng chi phí = {self.result['total_cost']})."
+                    self.status = f"Xong! {self.algo}: {len(acts)} bước • Cost = {self.result['total_cost']}"
             else:
                 eased = ease_in_out(self.step_t)
                 x0 = self.room_center_x(self.step_from_state[0])
@@ -284,6 +298,8 @@ class VacuumApp:
             self.algo = "BFS"
         elif self.b_dfs.hit(pos) and not busy:
             self.algo = "DFS"
+        elif self.b_dls.hit(pos) and not busy:
+            self.algo = "DLS"
         elif self.b_ucs.hit(pos) and not busy:
             self.algo = "UCS"
         elif self.b_prio_suck.hit(pos) and not busy:
@@ -326,49 +342,40 @@ class VacuumApp:
 
         self.b_back.draw(self.screen, self.f_small)
 
-        self.draw_text("VACUUM LAB", (150, 24), self.f_title, GREEN)
-        self.draw_text("1. Chọn thuật toán", (20, 68), self.f_head, TEXT)
+        self.draw_text("VACUUM", (135, 22), self.f_title, GREEN)
+        self.draw_text("Thuật toán", (20, 68), self.f_head, TEXT)
 
         busy = self.mode in ("search", "solve")
         self.b_bfs.active = self.algo == "BFS"
         self.b_dfs.active = self.algo == "DFS"
+        self.b_dls.active = self.algo == "DLS"
         self.b_ucs.active = self.algo == "UCS"
         self.b_prio_suck.active = self.priority_mode == "suck_first"
         self.b_prio_move.active = self.priority_mode == "move_first"
 
-        for b in (self.b_bfs, self.b_dfs, self.b_ucs, self.b_prio_suck, self.b_prio_move,
+        for b in (self.b_bfs, self.b_dfs, self.b_dls, self.b_ucs, self.b_prio_suck, self.b_prio_move,
                   self.b_random, self.b_robot, self.b_run):
             b.enabled = not busy
         self.b_pause.enabled = busy
         self.b_pause.text = "Tiếp tục" if self.paused else "Tạm dừng"
 
-        self.draw_text("Chi phí: Suck=2, Di chuyển L/R=1", (20, 136), self.f_tiny,
-                       GOLD if self.algo == "UCS" else MUTED)
+        info_tip = f"DLS: lim = {self.dls_limit}" if self.algo == "DLS" else "Cost: Suck=2, L/R=1"
+        info_col = PINK if self.algo == "DLS" else (GOLD if self.algo == "UCS" else MUTED)
+        self.draw_text(info_tip, (20, 136), self.f_tiny, info_col)
 
-        self.draw_text("2. Thứ tự ưu tiên hành động", (20, 154), self.f_head, TEXT)
-        self.draw_text(f"3. Tốc độ mô phỏng: {int(self.speed.value)}%", (20, 280), self.f_head, TEXT)
-        self.draw_text("Chậm", (20, 332), self.f_small, MUTED)
-        self.draw_text("Nhanh", (238, 332), self.f_small, MUTED)
+        self.draw_text("Ưu tiên hành động", (20, 158), self.f_head, TEXT)
+        self.draw_text(f"Tốc độ: {int(self.speed.value)}%", (20, 282), self.f_head, TEXT)
 
-        for b in (self.b_bfs, self.b_dfs, self.b_ucs, self.b_prio_suck, self.b_prio_move,
+        for b in (self.b_bfs, self.b_dfs, self.b_dls, self.b_ucs, self.b_prio_suck, self.b_prio_move,
                   self.b_random, self.b_robot, self.b_run, self.b_pause, self.b_reset):
             b.draw(self.screen, self.f_text)
         self.speed.draw(self.screen)
 
-        tip_rect = pygame.Rect(16, 588, LEFT_W - 32, 142)
+        tip_rect = pygame.Rect(16, 588, LEFT_W - 32, 76)
         pygame.draw.rect(self.screen, CARD_BG, tip_rect, border_radius=12)
         pygame.draw.rect(self.screen, LINE, tip_rect, 1, border_radius=12)
-        tips = [
-            "Gợi ý tương tác:",
-            "• Click vào phòng A hoặc B để thêm/xóa bụi.",
-            "• UCS tìm chuỗi có Tổng Chi phí nhỏ nhất.",
-            "• BFS tìm chuỗi có Số bước ít nhất.",
-            "• Bấm ESC để quay lại Menu chọn game.",
-        ]
-        for k, line in enumerate(tips):
-            f = self.f_head if k == 0 else self.f_small
-            c = TEXT if k == 0 else MUTED
-            self.draw_text(line, (26, 598 + k * 21), f, c)
+        self.draw_text("Click phòng A/B để chỉnh bụi", (28, 602), self.f_small, MUTED)
+        self.draw_text("ESC: Quay lại Menu", (28, 628), self.f_small, MUTED)
 
     def draw_robot(self, cx, cy, is_sucking=False):
         if is_sucking:
@@ -469,11 +476,10 @@ class VacuumApp:
 
     def draw_center(self):
         cx = CENTER_X + CENTER_W // 2
-        self.draw_text("MÔ PHỎNG VACUUM WORLD (2 PHÒNG A & B)", (cx, 32), self.f_title, TEXT, True)
+        self.draw_text("VACUUM WORLD", (cx, 32), self.f_title, TEXT, True)
 
         st_rect = pygame.Rect(CENTER_X + 26, 62, CENTER_W - 52, 40)
-        algo_col = CYAN if self.algo == "BFS" else (PURPLE if self.algo == "DFS" else GOLD)
-        algo_bg = CYAN_BG if self.algo == "BFS" else (PURPLE_BG if self.algo == "DFS" else GOLD_BG)
+        algo_col, algo_bg = ALGO_THEME[self.algo]
         st_bg = GREEN_BG if self.mode == "done" else (algo_bg if self.mode in ("search", "solve") else PANEL_BG)
         st_border = GREEN if self.mode == "done" else (algo_col if self.mode in ("search", "solve") else LINE)
         st_fg = GREEN if self.mode == "done" else (algo_col if self.mode in ("search", "solve") else TEXT)
@@ -530,15 +536,15 @@ class VacuumApp:
         pygame.draw.rect(self.screen, LINE, card1, 1, border_radius=14)
 
         acts_str = " -> ".join(res["actions"]) if (res and res["found"] and res["actions"]) else (
-            "0 bước (Đã sạch)" if (res and res["found"]) else "—"
+            "0 bước" if (res and res["found"]) else "—"
         )
-        algo_col = CYAN if self.algo == "BFS" else (PURPLE if self.algo == "DFS" else GOLD)
+        algo_col, _ = ALGO_THEME[self.algo]
 
         items = [
             ("Thuật toán", self.algo, algo_col),
-            ("Node duyệt", f"{self.idx} / {len(res['expanded'])}" if res else "—", TEXT),
-            ("Số hành động", f"{len(res['actions'])} bước" if (res and res["found"]) else "—", GREEN),
-            ("Tổng Chi phí", f"{res['total_cost']}" if (res and res["found"]) else "—", GOLD),
+            ("Duyệt", f"{self.idx} / {len(res['expanded'])}" if res else "—", TEXT),
+            ("Bước", f"{len(res['actions'])}" if (res and res["found"]) else "—", GREEN),
+            ("Cost", f"{res['total_cost']}" if (res and res["found"]) else "—", GOLD),
         ]
         col_w = (card1.w - 20) // len(items)
         for idx, (label, val, col) in enumerate(items):
@@ -547,49 +553,50 @@ class VacuumApp:
             self.draw_text(val, (cx, card1.y + 42), self.f_head, col, True)
 
         pygame.draw.line(self.screen, LINE, (card1.x + 16, card1.y + 64), (card1.right - 16, card1.y + 64), 1)
-        self.draw_text(f"Chuỗi hành động:  {acts_str}", (card1.centerx, card1.y + 79), self.f_small, TEXT, True)
+        self.draw_text(f"Kế hoạch:  {acts_str}", (card1.centerx, card1.y + 79), self.f_small, TEXT, True)
 
-        # Bảng so sánh 3 thuật toán: BFS, DFS, UCS
+        # Bảng so sánh 4 thuật toán: BFS, DFS, DLS, UCS
         card2 = pygame.Rect(CENTER_X + 26, 576, CENTER_W - 52, 152)
         pygame.draw.rect(self.screen, PANEL_BG, card2, border_radius=14)
         pygame.draw.rect(self.screen, LINE, card2, 1, border_radius=14)
-        self.draw_text("SO SÁNH 3 THUẬT TOÁN: BFS vs DFS vs UCS (TRÊN MÔI TRƯỜNG NÀY)",
-                       (card2.x + 18, card2.y + 11), self.f_head, TEXT)
+        self.draw_text("SO SÁNH THUẬT TOÁN", (card2.x + 18, card2.y + 11), self.f_head, TEXT)
 
-        col_3w = (card2.w - 48) // 3
+        gap = 8
+        col_4w = (card2.w - 28 - gap * 3) // 4
         algos = [
-            ("BFS", CYAN, CYAN_BG, "Queue (Ít bước nhất)"),
-            ("DFS", PURPLE, PURPLE_BG, "Stack (Theo nhánh sâu)"),
-            ("UCS", GOLD, GOLD_BG, "Priority (Tối ưu Chi phí)"),
+            ("BFS", CYAN, CYAN_BG, "Queue"),
+            ("DFS", PURPLE, PURPLE_BG, "Stack"),
+            ("DLS", PINK, PINK_BG, f"lim={self.dls_limit}"),
+            ("UCS", GOLD, GOLD_BG, "Min Cost"),
         ]
 
         for idx, (name, col, bg_col, desc) in enumerate(algos):
-            bx = card2.x + 14 + idx * (col_3w + 10)
+            bx = card2.x + 14 + idx * (col_4w + gap)
             by = card2.y + 36
-            box = pygame.Rect(bx, by, col_3w, 102)
+            box = pygame.Rect(bx, by, col_4w, 102)
             pygame.draw.rect(self.screen, bg_col, box, border_radius=10)
             pygame.draw.rect(self.screen, col, box, 1, border_radius=10)
 
             self.draw_text(name, (bx + 10, by + 6), self.f_head, col)
-            self.draw_text(desc, (bx + 10, by + 26), self.f_tiny, MUTED)
+            desc_img = self.f_tiny.render(desc, True, MUTED)
+            self.screen.blit(desc_img, desc_img.get_rect(topright=(bx + col_4w - 10, by + 9)))
 
             data = self.compare_cache[name]
             if data:
-                steps_txt = f"{len(data['actions'])} bước" if data["found"] else "Không thấy"
-                cost_txt = f"Cost: {data['total_cost']}" if data["found"] else "Cost: —"
-                self.draw_text(f"• Duyệt: {len(data['expanded'])} node", (bx + 10, by + 46), self.f_small, TEXT)
-                self.draw_text(f"• {steps_txt}  |  {cost_txt}", (bx + 10, by + 66), self.f_small, GREEN if data["found"] else RED)
-                plan = " -> ".join(data["actions"]) if data["actions"] else "0 bước"
-                self.draw_text(f"• {plan}", (bx + 10, by + 84), self.f_tiny, MUTED)
+                steps_txt = f"{len(data['actions'])} bước | C:{data['total_cost']}" if data["found"] else "Không thấy"
+                self.draw_text(f"{len(data['expanded'])} node", (bx + 10, by + 36), self.f_small, TEXT)
+                self.draw_text(steps_txt, (bx + 10, by + 58), self.f_small, GREEN if data["found"] else RED)
+                plan = " -> ".join(data["actions"]) if data["actions"] else "—"
+                self.draw_text(plan, (bx + 10, by + 79), self.f_tiny, MUTED)
             else:
-                self.draw_text("Chưa chạy thử.", (bx + 10, by + 58), self.f_small, MUTED)
+                self.draw_text("—", (bx + 10, by + 52), self.f_head, MUTED)
 
     def draw_right(self):
         pygame.draw.rect(self.screen, PANEL_BG, (RIGHT_X, 0, RIGHT_W, WINDOW_H))
         pygame.draw.line(self.screen, LINE, (RIGHT_X, 0), (RIGHT_X, WINDOW_H), 2)
 
-        self.draw_text("CÁC NODE & BƯỚC GIẢI", (RIGHT_X + 20, 22), self.f_title, PURPLE)
-        self.draw_text("Lăn chuột để xem lịch sử duyệt & hành động", (RIGHT_X + 20, 52), self.f_small, MUTED)
+        self.draw_text("LỊCH SỬ", (RIGHT_X + 20, 22), self.f_title, PURPLE)
+        self.draw_text("Cuộn để xem", (RIGHT_X + 20, 52), self.f_small, MUTED)
 
         top, bottom = 84, WINDOW_H - 14
         avail_h = bottom - top

@@ -8,13 +8,20 @@ import pygame
 from common.ui import (
     WINDOW_W, WINDOW_H, LEFT_W, RIGHT_W, CENTER_X, CENTER_W, RIGHT_X,
     BG, PANEL_BG, CARD_BG, LINE, TEXT, MUTED,
-    CYAN, CYAN_BG, PURPLE, PURPLE_BG, GOLD, GOLD_BG, GREEN, GREEN_BG,
-    AMBER, AMBER_BG, RED, RED_BG,
+    CYAN, CYAN_BG, PURPLE, PURPLE_BG, GOLD, GOLD_BG, PINK, PINK_BG,
+    GREEN, GREEN_BG, AMBER, AMBER_BG, RED, RED_BG,
     Button, Slider, load_font, draw_aa_circle, ease_out_cubic
 )
 from puzzle8.solver import (
-    GOAL, bfs, dfs, ucs, is_solvable, shuffle_state, calculate_cost, ACTION_COSTS
+    GOAL, bfs, dfs, dls, ucs, is_solvable, shuffle_state, calculate_cost, ACTION_COSTS
 )
+
+ALGO_THEME = {
+    "BFS": (CYAN, CYAN_BG),
+    "DFS": (PURPLE, PURPLE_BG),
+    "DLS": (PINK, PINK_BG),
+    "UCS": (GOLD, GOLD_BG),
+}
 
 # Màu ô số trong Dark Theme
 BOARD_FRAME = (26, 32, 44)
@@ -69,22 +76,24 @@ class Puzzle8App:
         self.f_mini = load_font(10, "bold")
         self.f_tile = load_font(46, "bold")
 
-        self.algo = "BFS"  # "BFS" | "DFS" | "UCS"
+        self.algo = "BFS"  # "BFS" | "DFS" | "DLS" | "UCS"
         self.depth_limit = 25
+        self.dls_limit = 2
         self.shuffle_n = 14
         self.start = shuffle_state(self.shuffle_n)
         self.board = self.start
-        self.compare_cache = {"BFS": None, "DFS": None, "UCS": None}
+        self.compare_cache = {"BFS": None, "DFS": None, "DLS": None, "UCS": None}
 
         # Nút điều hướng quay lại Menu chính
-        self.b_back = Button((20, 16, 120, 36), "⬅ Menu", MUTED, CARD_BG)
+        self.b_back = Button((20, 16, 100, 36), "⬅ Menu", MUTED, CARD_BG)
 
-        # Nút chọn 3 thuật toán
-        self.b_bfs = Button((20, 92, 80, 38), "BFS", CYAN, CYAN_BG)
-        self.b_dfs = Button((110, 92, 80, 38), "DFS", PURPLE, PURPLE_BG)
-        self.b_ucs = Button((200, 92, 80, 38), "UCS", GOLD, GOLD_BG)
+        # Nút chọn 4 thuật toán
+        self.b_bfs = Button((20, 92, 60, 38), "BFS", CYAN, CYAN_BG)
+        self.b_dfs = Button((86, 92, 60, 38), "DFS", PURPLE, PURPLE_BG)
+        self.b_dls = Button((152, 92, 60, 38), "DLS", PINK, PINK_BG)
+        self.b_ucs = Button((218, 92, 60, 38), "UCS", GOLD, GOLD_BG)
 
-        # Chỉnh độ sâu DFS & số bước trộn
+        # Chỉnh độ sâu DFS/DLS & số bước trộn
         self.b_lim_m = Button((168, 172, 38, 34), "-", PURPLE, PURPLE_BG)
         self.b_lim_p = Button((242, 172, 38, 34), "+", PURPLE, PURPLE_BG)
 
@@ -93,7 +102,7 @@ class Puzzle8App:
 
         self.speed = Slider((20, 314, 260, 10), 1, 100, 62, AMBER)
 
-        self.b_shuffle = Button((20, 368, 260, 42), "Trộn bàn cờ ngẫu nhiên", AMBER, AMBER_BG)
+        self.b_shuffle = Button((20, 368, 260, 42), "Trộn ngẫu nhiên", AMBER, AMBER_BG)
         self.b_run = Button((20, 422, 260, 46), "Bắt đầu giải", GREEN, GREEN_BG)
         self.b_pause = Button((20, 478, 125, 40), "Tạm dừng", CYAN, CYAN_BG)
         self.b_reset = Button((155, 478, 125, 40), "Đặt lại", RED, RED_BG)
@@ -101,8 +110,8 @@ class Puzzle8App:
         self.reset_run(clear_cache=True)
 
     def board_rect(self):
-        size = 336
-        return pygame.Rect(CENTER_X + (CENTER_W - size) // 2, 118, size, size)
+        size = 354
+        return pygame.Rect(CENTER_X + (CENTER_W - size) // 2, 48, size, size)
 
     def reset_run(self, clear_cache=False):
         self.mode = "idle"  # idle | search | solve | done
@@ -121,9 +130,9 @@ class Puzzle8App:
         self.slide_t = 1.0
 
         if clear_cache:
-            self.compare_cache = {"BFS": None, "DFS": None, "UCS": None}
+            self.compare_cache = {"BFS": None, "DFS": None, "DLS": None, "UCS": None}
 
-        self.status = "Sẵn sàng — Chọn thuật toán (BFS/DFS/UCS) rồi bấm Bắt đầu giải."
+        self.status = "Sẵn sàng"
 
     def add_log(self, title, subtitle="", state=None, hl=False):
         self.log.append((title, subtitle, state, hl))
@@ -143,7 +152,7 @@ class Puzzle8App:
         if self.mode in ("search", "solve"):
             return
         self.reset_run(clear_cache=False)
-        self.status = f"{self.algo}: Đang tìm kiếm trong không gian trạng thái..."
+        self.status = f"{self.algo}: Đang tìm..."
         self.draw()
         pygame.display.flip()
 
@@ -151,14 +160,16 @@ class Puzzle8App:
             self.result = bfs(self.start)
         elif self.algo == "DFS":
             self.result = dfs(self.start, self.depth_limit)
+        elif self.algo == "DLS":
+            self.result = dls(self.start, self.dls_limit)
         else:  # UCS
             self.result = ucs(self.start)
 
         self.compare_cache[self.algo] = self.result
         self.mode = "search"
-        cost_txt = f" (Tổng chi phí: {self.result['total_cost']})" if self.result["found"] else ""
-        self.add_log(f"Bắt đầu duyệt {self.algo}", f"Số node: {len(self.result['expanded'])}{cost_txt}", None, True)
-        self.status = f"{self.algo}: Đang duyệt các Node..."
+        cost_txt = f" • Cost: {self.result['total_cost']}" if self.result["found"] else ""
+        self.add_log(f"Duyệt {self.algo}", f"{len(self.result['expanded'])} node{cost_txt}", None, True)
+        self.status = f"{self.algo}: Đang duyệt..."
 
     def begin_solve_step(self, step_idx):
         path = self.result["path"]
@@ -167,17 +178,18 @@ class Puzzle8App:
         next_st = path[step_idx + 1]
         act_name = acts[step_idx]
         act_cost = ACTION_COSTS.get(act_name, 1)
+        cum_cost = calculate_cost(acts[:step_idx + 1])
 
         self.board = next_st
         self.trigger_slide(prev_st, next_st)
         moved_val = self.slide_tile_val
         self.add_log(
-            f"Bước {step_idx + 1}/{len(acts)}: Trượt số {moved_val}",
-            f"Ô trống {act_name} (Cost: {act_cost})",
+            f"Bước {step_idx + 1}/{len(acts)}: Số {moved_val}",
+            f"{act_name} (+{act_cost} | Tổng: {cum_cost})",
             next_st,
             True,
         )
-        self.status = f"Lời giải — Bước {step_idx + 1}/{len(acts)}: Trượt số {moved_val} (Ô trống {act_name}, chi phí={act_cost})"
+        self.status = f"Bước {step_idx + 1}/{len(acts)}: Số {moved_val} • {act_name} (+{act_cost} | Tổng: {cum_cost})"
 
     def update(self, dt):
         if self.mode == "idle" and self.slide_t < 1.0:
@@ -205,7 +217,7 @@ class Puzzle8App:
                 self.board = s
                 correct_cnt = sum(1 for i in range(8) if s[i] == GOAL[i])
                 metric_name = "Cost" if self.algo == "UCS" else "Độ sâu"
-                self.add_log(f"Node #{self.idx}  ({metric_name} {d_or_c})", f"Đúng vị trí: {correct_cnt}/8 ô", s, False)
+                self.add_log(f"Node #{self.idx} ({metric_name} {d_or_c})", f"Đúng {correct_cnt}/8", s, False)
 
             if self.idx >= len(exp):
                 if self.result["found"]:
@@ -214,17 +226,18 @@ class Puzzle8App:
                     self.board = self.start
                     acts = self.result["actions"]
                     cost = self.result["total_cost"]
-                    self.add_log("Đã tìm thấy đích!", f"{len(acts)} bước • Tổng chi phí = {cost}", None, True)
+                    self.add_log("Tìm thấy đích!", f"{len(acts)} bước • Cost = {cost}", None, True)
                     if len(acts) > 0:
                         self.begin_solve_step(0)
                     else:
                         self.mode = "done"
-                        self.status = "Bàn cờ đã ở trạng thái đích ngay từ đầu (0 bước)!"
+                        self.status = "Đã ở trạng thái đích (0 bước)"
                 else:
                     self.mode = "done"
-                    reason = f"vượt giới hạn độ sâu {self.depth_limit}" if self.algo == "DFS" else "không tìm thấy"
-                    self.status = f"{self.algo}: Không tìm thấy lời giải ({reason}). Hãy tăng giới hạn sâu!"
-                    self.add_log("Không tìm thấy lời giải", f"Đã duyệt {len(exp)} node", None, True)
+                    lim_val = self.dls_limit if self.algo == "DLS" else self.depth_limit
+                    reason = f"lim={lim_val}" if self.algo in ("DFS", "DLS") else "không thấy"
+                    self.status = f"{self.algo}: Không tìm thấy ({reason})"
+                    self.add_log("Không tìm thấy", f"Đã duyệt {len(exp)} node", None, True)
 
         elif self.mode == "solve":
             acts = self.result["actions"]
@@ -238,7 +251,7 @@ class Puzzle8App:
                     self.begin_solve_step(self.sol_idx)
                 else:
                     self.mode = "done"
-                    self.status = f"Hoàn thành! {self.algo} đã giải xong sau {len(acts)} bước trượt (Chi phí = {self.result['total_cost']})."
+                    self.status = f"Xong! {self.algo}: {len(acts)} bước • Cost = {self.result['total_cost']}"
 
     def on_click(self, pos):
         # Nút quay lại Menu
@@ -250,12 +263,20 @@ class Puzzle8App:
             self.algo = "BFS"
         elif self.b_dfs.hit(pos) and not busy:
             self.algo = "DFS"
+        elif self.b_dls.hit(pos) and not busy:
+            self.algo = "DLS"
         elif self.b_ucs.hit(pos) and not busy:
             self.algo = "UCS"
         elif self.b_lim_m.hit(pos) and not busy:
-            self.depth_limit = max(5, self.depth_limit - 1)
+            if self.algo == "DLS":
+                self.dls_limit = max(1, self.dls_limit - 1)
+            else:
+                self.depth_limit = max(5, self.depth_limit - 1)
         elif self.b_lim_p.hit(pos) and not busy:
-            self.depth_limit = min(60, self.depth_limit + 1)
+            if self.algo == "DLS":
+                self.dls_limit = min(30, self.dls_limit + 1)
+            else:
+                self.depth_limit = min(60, self.depth_limit + 1)
         elif self.b_sh_m.hit(pos) and not busy:
             self.shuffle_n = max(2, self.shuffle_n - 1)
         elif self.b_sh_p.hit(pos) and not busy:
@@ -301,57 +322,58 @@ class Puzzle8App:
 
         self.b_back.draw(self.screen, self.f_small)
 
-        self.draw_text("8-PUZZLE LAB", (150, 24), self.f_title, AMBER)
-        self.draw_text("1. Chọn thuật toán", (20, 68), self.f_head, TEXT)
+        self.draw_text("8-PUZZLE", (135, 22), self.f_title, AMBER)
+        self.draw_text("Thuật toán", (20, 68), self.f_head, TEXT)
 
         busy = self.mode in ("search", "solve")
         self.b_bfs.active = self.algo == "BFS"
         self.b_dfs.active = self.algo == "DFS"
+        self.b_dls.active = self.algo == "DLS"
         self.b_ucs.active = self.algo == "UCS"
 
-        for b in (self.b_bfs, self.b_dfs, self.b_ucs, self.b_lim_m, self.b_lim_p,
+        for b in (self.b_bfs, self.b_dfs, self.b_dls, self.b_ucs, self.b_lim_m, self.b_lim_p,
                   self.b_sh_m, self.b_sh_p, self.b_shuffle, self.b_run):
             b.enabled = not busy
         self.b_pause.enabled = busy
         self.b_pause.text = "Tiếp tục" if self.paused else "Tạm dừng"
 
-        # Hiển thị chú thích chi phí UCS
-        cost_tip = "Chi phí: Lên/Xuống=1, Trái/Phải=2"
-        self.draw_text(cost_tip, (20, 138), self.f_tiny, GOLD if self.algo == "UCS" else MUTED)
+        # Chú thích chi phí ngắn gọn
+        self.draw_text("Cost: U/D=1, L/R=2", (20, 138), self.f_tiny, GOLD if self.algo == "UCS" else MUTED)
 
-        self.draw_text("Giới hạn sâu (DFS):", (20, 178), self.f_text, MUTED)
-        self.draw_text(str(self.depth_limit), (224, 189), self.f_head, PURPLE, True)
+        lim_lbl = "Giới hạn (DLS):" if self.algo == "DLS" else "Giới hạn (DFS):"
+        lim_val = self.dls_limit if self.algo == "DLS" else self.depth_limit
+        lim_col = PINK if self.algo == "DLS" else PURPLE
+        self.draw_text(lim_lbl, (20, 178), self.f_text, MUTED)
+        self.draw_text(str(lim_val), (224, 189), self.f_head, lim_col, True)
 
-        self.draw_text("Số bước trộn:", (20, 224), self.f_text, MUTED)
+        self.draw_text("Bước trộn:", (20, 224), self.f_text, MUTED)
         self.draw_text(str(self.shuffle_n), (224, 235), self.f_head, AMBER, True)
 
-        self.draw_text(f"2. Tốc độ mô phỏng: {int(self.speed.value)}%", (20, 280), self.f_head, TEXT)
-        self.draw_text("Chậm", (20, 332), self.f_small, MUTED)
-        self.draw_text("Nhanh", (238, 332), self.f_small, MUTED)
+        self.draw_text(f"Tốc độ: {int(self.speed.value)}%", (20, 280), self.f_head, TEXT)
 
-        for b in (self.b_bfs, self.b_dfs, self.b_ucs, self.b_lim_m, self.b_lim_p,
+        for b in (self.b_bfs, self.b_dfs, self.b_dls, self.b_ucs, self.b_lim_m, self.b_lim_p,
                   self.b_sh_m, self.b_sh_p, self.b_shuffle, self.b_run, self.b_pause, self.b_reset):
             b.draw(self.screen, self.f_text)
         self.speed.draw(self.screen)
 
-        # Khung Đích & Chú thích
-        info_card = pygame.Rect(16, 536, LEFT_W - 32, 194)
+        # Khung trạng thái Ban đầu & Đích
+        info_card = pygame.Rect(16, 534, LEFT_W - 32, 190)
         pygame.draw.rect(self.screen, CARD_BG, info_card, border_radius=12)
         pygame.draw.rect(self.screen, LINE, info_card, 1, border_radius=12)
-        self.draw_text("Trạng thái Đích (Goal):", (28, 548), self.f_head, TEXT)
-        draw_mini_board(self.screen, GOAL, 32, 578, 72, self.f_mini, True)
 
-        self.draw_text("Chú thích màu ô:", (120, 576), self.f_small, TEXT)
-        pygame.draw.rect(self.screen, TILE_CORRECT, (120, 602, 16, 16), border_radius=4)
-        pygame.draw.rect(self.screen, TILE_CORRECT_EDGE, (120, 602, 16, 16), 1, border_radius=4)
-        self.draw_text("Đúng vị trí đích", (144, 601), self.f_small, GREEN)
+        self.draw_text("Ban đầu", (32, 544), self.f_head, CYAN)
+        draw_mini_board(self.screen, self.start, 32, 570, 84, self.f_mini, False)
 
-        pygame.draw.rect(self.screen, TILE_NORMAL, (120, 626, 16, 16), border_radius=4)
-        pygame.draw.rect(self.screen, TILE_NORMAL_EDGE, (120, 626, 16, 16), 1, border_radius=4)
-        self.draw_text("Chưa đúng vị trí", (144, 625), self.f_small, MUTED)
+        self.draw_text("Đích (Goal)", (168, 544), self.f_head, GREEN)
+        draw_mini_board(self.screen, GOAL, 168, 570, 84, self.f_mini, True)
 
-        self.draw_text("• Click ô cạnh ô trống để tự trượt.", (28, 666), self.f_small, MUTED)
-        self.draw_text("• Bấm ESC để về Menu chọn game.", (28, 686), self.f_small, MUTED)
+        pygame.draw.rect(self.screen, TILE_CORRECT, (32, 678, 14, 14), border_radius=4)
+        pygame.draw.rect(self.screen, TILE_CORRECT_EDGE, (32, 678, 14, 14), 1, border_radius=4)
+        self.draw_text("Đúng vị trí", (52, 676), self.f_small, GREEN)
+
+        pygame.draw.rect(self.screen, TILE_NORMAL, (148, 678, 14, 14), border_radius=4)
+        pygame.draw.rect(self.screen, TILE_NORMAL_EDGE, (148, 678, 14, 14), 1, border_radius=4)
+        self.draw_text("Chưa đúng", (168, 676), self.f_small, MUTED)
 
     def draw_single_tile(self, px, py, cell_size, val, is_correct, is_sliding=False):
         rect = pygame.Rect(int(px + 5), int(py + 5), int(cell_size - 10), int(cell_size - 10))
@@ -376,19 +398,6 @@ class Puzzle8App:
             draw_aa_circle(self.screen, (255, 255, 255), (rect.right - 14, rect.top + 14), 2)
 
     def draw_center(self):
-        cx = CENTER_X + CENTER_W // 2
-        self.draw_text("BÀI TOÁN 8-PUZZLE (TRƯỢT SỐ 3×3)", (cx, 32), self.f_title, TEXT, True)
-
-        st_rect = pygame.Rect(CENTER_X + 26, 62, CENTER_W - 52, 40)
-        algo_color = CYAN if self.algo == "BFS" else (PURPLE if self.algo == "DFS" else GOLD)
-        algo_bg = CYAN_BG if self.algo == "BFS" else (PURPLE_BG if self.algo == "DFS" else GOLD_BG)
-        st_bg = GREEN_BG if self.mode == "done" else (algo_bg if self.mode in ("search", "solve") else PANEL_BG)
-        st_border = GREEN if self.mode == "done" else (algo_color if self.mode in ("search", "solve") else LINE)
-        st_fg = GREEN if self.mode == "done" else (algo_color if self.mode in ("search", "solve") else TEXT)
-        pygame.draw.rect(self.screen, st_bg, st_rect, border_radius=12)
-        pygame.draw.rect(self.screen, st_border, st_rect, 1, border_radius=12)
-        self.draw_text(self.status, st_rect.center, self.f_text, st_fg, True)
-
         br = self.board_rect()
         outer = br.inflate(28, 28)
         pygame.draw.rect(self.screen, (8, 12, 16), outer.move(0, 6), border_radius=24)
@@ -429,19 +438,22 @@ class Puzzle8App:
 
     def draw_stats_and_comparison(self):
         res = self.result
-        card1 = pygame.Rect(CENTER_X + 26, 478, CENTER_W - 52, 86)
+        card1 = pygame.Rect(CENTER_X + 26, 456, CENTER_W - 52, 92)
         pygame.draw.rect(self.screen, PANEL_BG, card1, border_radius=14)
         pygame.draw.rect(self.screen, LINE, card1, 1, border_radius=14)
 
         shown = self.idx if res else 0
         total = len(res["expanded"]) if res else 0
-        algo_col = CYAN if self.algo == "BFS" else (PURPLE if self.algo == "DFS" else GOLD)
+        algo_col, _ = ALGO_THEME[self.algo]
+
+        steps_val = (f"{len(res['actions'])}" if res["found"] else "Không thấy") if res else "—"
+        steps_col = (GREEN if res["found"] else RED) if res else MUTED
 
         items = [
             ("Thuật toán", self.algo, algo_col),
-            ("Node duyệt", f"{shown} / {total}" if res else "—", TEXT),
-            ("Số bước", f"{len(res['actions'])} bước" if (res and res["found"]) else "—", GREEN),
-            ("Tổng Cost", f"{res['total_cost']}" if (res and res["found"]) else "—", GOLD),
+            ("Duyệt", f"{shown} / {total}" if res else "—", TEXT),
+            ("Bước", steps_val, steps_col),
+            ("Cost", f"{res['total_cost']}" if (res and res["found"]) else "—", GOLD),
             ("Thời gian", f"{res['time'] * 1000:.1f} ms" if res else "—", AMBER),
         ]
         col_w = card1.w // len(items)
@@ -458,46 +470,47 @@ class Puzzle8App:
             prog_fill = pygame.Rect(prog_bg.x, prog_bg.y, int(prog_bg.w * min(1.0, ratio)), 4)
             pygame.draw.rect(self.screen, GREEN if self.mode in ("solve", "done") else algo_col, prog_fill, border_radius=2)
 
-        # Bảng so sánh 3 thuật toán: BFS, DFS, UCS
-        card2 = pygame.Rect(CENTER_X + 26, 576, CENTER_W - 52, 152)
+        # Bảng so sánh 4 thuật toán: BFS, DFS, DLS, UCS
+        card2 = pygame.Rect(CENTER_X + 26, 564, CENTER_W - 52, 160)
         pygame.draw.rect(self.screen, PANEL_BG, card2, border_radius=14)
         pygame.draw.rect(self.screen, LINE, card2, 1, border_radius=14)
-        self.draw_text("SO SÁNH 3 THUẬT TOÁN: BFS vs DFS vs UCS (TRÊN CÙNG BÀN CỜ)",
-                       (card2.x + 18, card2.y + 11), self.f_head, TEXT)
+        self.draw_text("SO SÁNH THUẬT TOÁN", (card2.x + 18, card2.y + 11), self.f_head, TEXT)
 
-        col_3w = (card2.w - 48) // 3
+        gap = 8
+        col_4w = (card2.w - 28 - gap * 3) // 4
         algos = [
-            ("BFS", CYAN, CYAN_BG, "Queue (Ít bước nhất)"),
-            ("DFS", PURPLE, PURPLE_BG, f"Stack (Giới hạn {self.depth_limit})"),
-            ("UCS", GOLD, GOLD_BG, "Priority (Tối ưu Cost)"),
+            ("BFS", CYAN, CYAN_BG, "Queue"),
+            ("DFS", PURPLE, PURPLE_BG, f"lim={self.depth_limit}"),
+            ("DLS", PINK, PINK_BG, f"lim={self.dls_limit}"),
+            ("UCS", GOLD, GOLD_BG, "Min Cost"),
         ]
 
         for idx, (name, col, bg_col, desc) in enumerate(algos):
-            bx = card2.x + 14 + idx * (col_3w + 10)
+            bx = card2.x + 14 + idx * (col_4w + gap)
             by = card2.y + 36
-            box = pygame.Rect(bx, by, col_3w, 102)
+            box = pygame.Rect(bx, by, col_4w, 102)
             pygame.draw.rect(self.screen, bg_col, box, border_radius=10)
             pygame.draw.rect(self.screen, col, box, 1, border_radius=10)
 
             self.draw_text(name, (bx + 10, by + 6), self.f_head, col)
-            self.draw_text(desc, (bx + 10, by + 26), self.f_tiny, MUTED)
+            desc_img = self.f_tiny.render(desc, True, MUTED)
+            self.screen.blit(desc_img, desc_img.get_rect(topright=(bx + col_4w - 10, by + 9)))
 
             data = self.compare_cache[name]
             if data:
-                steps_txt = f"{len(data['actions'])} bước" if data["found"] else "Không thấy"
-                cost_txt = f"Cost: {data['total_cost']}" if data["found"] else "Cost: —"
-                self.draw_text(f"• Duyệt: {len(data['expanded'])} node", (bx + 10, by + 46), self.f_small, TEXT)
-                self.draw_text(f"• {steps_txt}  |  {cost_txt}", (bx + 10, by + 66), self.f_small, GREEN if data["found"] else RED)
-                self.draw_text(f"• {data['time']*1000:.1f} ms", (bx + 10, by + 84), self.f_tiny, MUTED)
+                steps_txt = f"{len(data['actions'])} bước | C:{data['total_cost']}" if data["found"] else "Không thấy"
+                self.draw_text(f"{len(data['expanded'])} node", (bx + 10, by + 36), self.f_small, TEXT)
+                self.draw_text(steps_txt, (bx + 10, by + 58), self.f_small, GREEN if data["found"] else RED)
+                self.draw_text(f"{data['time']*1000:.1f} ms", (bx + 10, by + 79), self.f_tiny, MUTED)
             else:
-                self.draw_text("Chưa chạy thử.", (bx + 10, by + 58), self.f_small, MUTED)
+                self.draw_text("—", (bx + 10, by + 52), self.f_head, MUTED)
 
     def draw_right(self):
         pygame.draw.rect(self.screen, PANEL_BG, (RIGHT_X, 0, RIGHT_W, WINDOW_H))
         pygame.draw.line(self.screen, LINE, (RIGHT_X, 0), (RIGHT_X, WINDOW_H), 2)
 
-        self.draw_text("CÁC NODE & BƯỚC GIẢI", (RIGHT_X + 20, 22), self.f_title, PURPLE)
-        self.draw_text("Tự cuộn mới nhất • Lăn chuột để xem lại", (RIGHT_X + 20, 52), self.f_small, MUTED)
+        self.draw_text("LỊCH SỬ", (RIGHT_X + 20, 22), self.f_title, PURPLE)
+        self.draw_text("Cuộn để xem", (RIGHT_X + 20, 52), self.f_small, MUTED)
 
         top, bottom = 84, WINDOW_H - 14
         avail_h = bottom - top

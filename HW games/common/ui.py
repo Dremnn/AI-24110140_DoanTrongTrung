@@ -44,6 +44,9 @@ PURPLE_BG = (42, 22, 66)
 GOLD = (250, 204, 21)          # UCS - Vàng ánh kim
 GOLD_BG = (58, 48, 14)
 
+PINK = (244, 114, 182)         # DLS - Hồng neon
+PINK_BG = (58, 22, 44)
+
 GREEN = (52, 211, 153)         # Xanh ngọc phát quang / Đích
 GREEN_BG = (16, 48, 36)
 

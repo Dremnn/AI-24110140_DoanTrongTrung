@@ -140,6 +140,14 @@ def dfs(start, limit=25, cap=250000):
     return build_result(parent, expanded, False, t0)
 
 
+def dls(start, limit=2, cap=250000):
+    """
+    DLS (Depth-Limited Search):
+    - Tìm kiếm theo chiều sâu với giới hạn độ sâu cố định (mặc định limit = 2).
+    """
+    return dfs(start, limit=limit, cap=cap)
+
+
 def ucs(start):
     """
     UCS (Uniform Cost Search):
