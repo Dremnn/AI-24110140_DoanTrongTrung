@@ -1,0 +1,785 @@
+import { Puzzle8Scene3D } from "/scene_puzzle8.js";
+import { VacuumScene3D } from "/scene_vacuum.js";
+
+const GOAL_P8 = [1, 2, 3, 4, 5, 6, 7, 8, 0];
+const ALGO_LIST = ["BFS", "DFS", "DLS", "IDS", "UCS", "Greedy BFS", "A*"];
+
+const ALGO_THEME = {
+  BFS: { color: "#38bdf8", bg: "#0f263a" },
+  DFS: { color: "#a855f7", bg: "#2a1642" },
+  DLS: { color: "#f472b6", bg: "#3a162c" },
+  IDS: { color: "#fb923c", bg: "#3a2010" },
+  UCS: { color: "#facc15", bg: "#3a300e" },
+  "Greedy BFS": { color: "#2dd4bf", bg: "#0e302e" },
+  "A*": { color: "#60a5fa", bg: "#142644" },
+};
+
+const ALGO_TIPS = {
+  puzzle8: {
+    BFS: "Queue (FIFO) • Ít bước nhất",
+    DFS: "Stack (LIFO) • Theo nhánh sâu",
+    DLS: "DFS giới hạn độ sâu (lim)",
+    IDS: "Lặp sâu dần • Tối ưu số bước",
+    UCS: "Cost: U/D=1, L/R=2",
+    "Greedy BFS": "Heuristic h(n) • Nhanh nhất",
+    "A*": "f(n)=g(n)+h(n) • Tối ưu Cost",
+  },
+  vacuum: {
+    BFS: "Queue (FIFO) • Ít bước nhất",
+    DFS: "Stack (LIFO) • Theo nhánh sâu",
+    DLS: "DFS giới hạn sâu (lim)",
+    IDS: "Lặp sâu dần • Tối ưu bước",
+    UCS: "Cost: Suck=2, L/R=1",
+    "Greedy BFS": "Heuristic h(n) • Nhanh nhất",
+    "A*": "f(n)=g(n)+h(n) • Tối ưu Cost",
+  },
+};
+
+const $ = (id) => document.getElementById(id);
+
+function fmtNodes(n) {
+  return n >= 10000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+}
+
+function emptyCache() {
+  const obj = {};
+  for (const k of ALGO_LIST) obj[k] = null;
+  return obj;
+}
+
+class SearchLabApp {
+  constructor() {
+    this.view = "MENU"; // "MENU" | "PUZZLE8" | "VACUUM"
+    this.algo = "BFS";
+    this.mode = "idle"; // "idle" | "search" | "solve" | "done"
+    this.paused = false;
+
+    // 8-Puzzle state
+    this.p8Start = [1, 2, 3, 4, 5, 6, 0, 7, 8];
+    this.p8DepthLimit = 25;
+    this.p8DlsLimit = 2;
+    this.p8IdsMax = 30;
+    this.p8ShuffleN = 14;
+
+    // Vacuum state
+    this.vacStart = [0, 1, 1];
+    this.vacPriority = "suck_first";
+    this.vacDlsLimit = 2;
+    this.vacShellClosed = false;
+
+    this.compareCache = emptyCache();
+    this.scene3d = null;
+    this.result = null;
+    this.frameIdx = 0;
+    this.solIdx = 0;
+    this.accum = 0;
+    this.stepElapsed = 0;
+    this.lastTime = performance.now();
+
+    this._buildDropdownOptions();
+    this._bindEvents();
+    this._renderMiniGoal();
+    this._tickLoop();
+  }
+
+  _buildDropdownOptions() {
+    const menu = $("algo-dropdown-menu");
+    menu.innerHTML = "";
+    for (const opt of ALGO_LIST) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "dropdown-item";
+      btn.dataset.algo = opt;
+      const th = ALGO_THEME[opt];
+      btn.innerHTML = `<span class="dot" style="background:${th.color}"></span><span>${opt}</span>`;
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.algo = opt;
+        this._closeDropdown();
+        this._syncControls();
+      });
+      menu.appendChild(btn);
+    }
+  }
+
+  _toggleDropdown() {
+    if (this.mode === "search" || this.mode === "solve") return;
+    const dd = $("algo-dropdown");
+    const menu = $("algo-dropdown-menu");
+    const open = menu.classList.contains("hidden");
+    dd.classList.toggle("open", open);
+    menu.classList.toggle("hidden", !open);
+    $("algo-dropdown-btn").setAttribute("aria-expanded", String(open));
+  }
+
+  _closeDropdown() {
+    $("algo-dropdown").classList.remove("open");
+    $("algo-dropdown-menu").classList.add("hidden");
+    $("algo-dropdown-btn").setAttribute("aria-expanded", "false");
+  }
+
+  _isDropdownOpen() {
+    return !$("algo-dropdown-menu").classList.contains("hidden");
+  }
+
+  _bindEvents() {
+    $("card-puzzle8").addEventListener("click", () => this.openGame("PUZZLE8"));
+    $("card-vacuum").addEventListener("click", () => this.openGame("VACUUM"));
+    $("btn-play-p8").addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.openGame("PUZZLE8");
+    });
+    $("btn-play-vac").addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.openGame("VACUUM");
+    });
+
+    $("btn-back-menu").addEventListener("click", () => this.returnToMenu());
+    $("btn-reset-cam").addEventListener("click", () => this.scene3d?.resetCamera());
+    $("btn-toggle-shell").addEventListener("click", () => {
+      if (this.view !== "VACUUM") return;
+      this.vacShellClosed = !this.vacShellClosed;
+      this.scene3d?.setFrontShellVisible(this.vacShellClosed);
+      $("btn-toggle-shell").textContent = this.vacShellClosed ? "🏠 Mở bên trong" : "🏠 Xem mặt tiền";
+    });
+
+    $("algo-dropdown-btn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      this._toggleDropdown();
+    });
+    document.addEventListener("click", (e) => {
+      if (this._isDropdownOpen() && !$("algo-dropdown").contains(e.target)) {
+        this._closeDropdown();
+      }
+    });
+
+    // 8-Puzzle steppers
+    $("btn-lim-minus").addEventListener("click", () => this._adjustP8Limit(-1));
+    $("btn-lim-plus").addEventListener("click", () => this._adjustP8Limit(1));
+    $("btn-sh-minus").addEventListener("click", () => {
+      if (this._isBusy()) return;
+      this.p8ShuffleN = Math.max(2, this.p8ShuffleN - 1);
+      this._syncControls();
+    });
+    $("btn-sh-plus").addEventListener("click", () => {
+      if (this._isBusy()) return;
+      this.p8ShuffleN = Math.min(35, this.p8ShuffleN + 1);
+      this._syncControls();
+    });
+
+    // Vacuum controls
+    $("btn-prio-suck").addEventListener("click", () => {
+      if (this._isBusy()) return;
+      this.vacPriority = "suck_first";
+      this._resetRun(true);
+    });
+    $("btn-prio-move").addEventListener("click", () => {
+      if (this._isBusy()) return;
+      this.vacPriority = "move_first";
+      this._resetRun(true);
+    });
+    $("btn-vlim-minus").addEventListener("click", () => {
+      if (this._isBusy()) return;
+      this.vacDlsLimit = Math.max(1, this.vacDlsLimit - 1);
+      this._syncControls();
+      this._renderCompare();
+    });
+    $("btn-vlim-plus").addEventListener("click", () => {
+      if (this._isBusy()) return;
+      this.vacDlsLimit = Math.min(10, this.vacDlsLimit + 1);
+      this._syncControls();
+      this._renderCompare();
+    });
+
+    // Speed slider
+    $("speed-slider").addEventListener("input", (e) => {
+      $("speed-val").textContent = `${e.target.value}%`;
+    });
+
+    // Action buttons
+    $("btn-p8-shuffle").addEventListener("click", () => this._shuffleP8());
+    $("btn-vac-random").addEventListener("click", () => this._randomVac());
+    $("btn-vac-swap").addEventListener("click", () => this._swapVacRobot());
+    $("btn-run").addEventListener("click", () => this._startRun());
+    $("btn-pause").addEventListener("click", () => {
+      if (!this._isBusy()) return;
+      this.paused = !this.paused;
+      this._syncControls();
+    });
+    $("btn-reset").addEventListener("click", () => this._resetRun(false));
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && this.view !== "MENU") {
+        if (this._isDropdownOpen()) {
+          this._closeDropdown();
+        } else {
+          this.returnToMenu();
+        }
+      }
+    });
+  }
+
+  _isBusy() {
+    return this.mode === "search" || this.mode === "solve";
+  }
+
+  _adjustP8Limit(delta) {
+    if (this._isBusy()) return;
+    if (this.algo === "DLS") {
+      this.p8DlsLimit = Math.max(1, Math.min(30, this.p8DlsLimit + delta));
+    } else if (this.algo === "IDS") {
+      this.p8IdsMax = Math.max(2, Math.min(50, this.p8IdsMax + delta));
+    } else if (this.algo === "DFS") {
+      this.p8DepthLimit = Math.max(5, Math.min(60, this.p8DepthLimit + delta));
+    }
+    this._syncControls();
+    this._renderCompare();
+  }
+
+  async openGame(target) {
+    this._disposeScene();
+    this.view = target;
+    this.algo = "BFS";
+    this._closeDropdown();
+
+    $("menu-view").classList.add("hidden");
+    $("game-view").classList.remove("hidden");
+
+    const isP8 = target === "PUZZLE8";
+    $("game-title").textContent = isP8 ? "8-PUZZLE" : "VACUUM";
+    $("game-title").style.color = isP8 ? "var(--amber)" : "var(--green)";
+
+    $("p8-controls").classList.toggle("hidden", !isP8);
+    $("vac-controls").classList.toggle("hidden", isP8);
+    $("btn-p8-shuffle").classList.toggle("hidden", !isP8);
+    $("btn-vac-random").classList.toggle("hidden", isP8);
+    $("btn-vac-swap").classList.toggle("hidden", isP8);
+    $("p8-preview-card").classList.toggle("hidden", !isP8);
+    $("vac-tip-card").classList.toggle("hidden", isP8);
+    $("vac-plan-row").classList.toggle("hidden", isP8);
+    $("btn-toggle-shell").classList.toggle("hidden", isP8);
+    this.vacShellClosed = false;
+    $("btn-toggle-shell").textContent = "🏠 Xem mặt tiền";
+
+    const container = $("three-container");
+    container.innerHTML = "";
+    try {
+      if (isP8) {
+        this.scene3d = new Puzzle8Scene3D(container, {
+          onTileClick: (r, c) => this._onP8TileClick(r, c),
+        });
+        await this._shuffleP8();
+      } else {
+        this.scene3d = new VacuumScene3D(container, {
+          onRoomClick: (roomIdx) => this._onVacRoomClick(roomIdx),
+        });
+        this.vacStart = [0, 1, 1];
+        this._resetRun(true);
+      }
+    } catch (err) {
+      console.error("Failed to initialize 3D scene:", err);
+    }
+  }
+
+  returnToMenu() {
+    this._closeDropdown();
+    this._disposeScene();
+    this.view = "MENU";
+    this.mode = "idle";
+    $("game-view").classList.add("hidden");
+    $("menu-view").classList.remove("hidden");
+  }
+
+  _disposeScene() {
+    if (this.scene3d) {
+      this.scene3d.dispose();
+      this.scene3d = null;
+    }
+  }
+
+  async _postJson(url, body) {
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+    return data;
+  }
+
+  async _shuffleP8() {
+    if (this._isBusy()) return;
+    try {
+      const data = await this._postJson("/api/puzzle8/shuffle", { n_moves: this.p8ShuffleN });
+      this.p8Start = data.state;
+      this._resetRun(true);
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  _onP8TileClick(r, c) {
+    if (this._isBusy() || this.view !== "PUZZLE8") return;
+    const idx = r * 3 + c;
+    const z = this.p8Start.indexOf(0);
+    const zr = Math.floor(z / 3);
+    const zc = z % 3;
+    if (Math.abs(zr - r) + Math.abs(zc - c) === 1) {
+      const next = [...this.p8Start];
+      [next[z], next[idx]] = [next[idx], next[z]];
+      this.p8Start = next;
+      this._resetRun(true);
+      this.scene3d?.setState(next, true, 0.42);
+    }
+  }
+
+  _randomVac() {
+    if (this._isBusy()) return;
+    const pos = Math.random() < 0.5 ? 0 : 1;
+    let da = Math.random() < 0.5 ? 0 : 1;
+    let db = Math.random() < 0.5 ? 0 : 1;
+    if (da === 0 && db === 0) {
+      da = Math.random() < 0.5 ? 0 : 1;
+      db = 1;
+    }
+    this.vacStart = [pos, da, db];
+    this._resetRun(true);
+  }
+
+  _swapVacRobot() {
+    if (this._isBusy()) return;
+    this.vacStart = [1 - this.vacStart[0], this.vacStart[1], this.vacStart[2]];
+    this._resetRun(true);
+  }
+
+  _onVacRoomClick(roomIdx) {
+    if (this._isBusy() || this.view !== "VACUUM") return;
+    const next = [...this.vacStart];
+    next[1 + roomIdx] = 1 - next[1 + roomIdx];
+    this.vacStart = next;
+    this._resetRun(true);
+  }
+
+  _resetRun(clearCache = false) {
+    this.mode = "idle";
+    this.paused = false;
+    this.result = null;
+    this.frameIdx = 0;
+    this.solIdx = 0;
+    this.accum = 0;
+    this.stepElapsed = 0;
+
+    if (clearCache) {
+      this.compareCache = emptyCache();
+    }
+
+    $("log-list").innerHTML = "";
+    if (this.view === "PUZZLE8") {
+      this.scene3d?.setState(this.p8Start, false);
+      this._renderMiniStart();
+    } else if (this.view === "VACUUM") {
+      this.scene3d?.setState(this.vacStart);
+    }
+    this._syncControls();
+    this._renderStats();
+    this._renderCompare();
+  }
+
+  async _startRun() {
+    if (this._isBusy()) return;
+    this._closeDropdown();
+    this._resetRun(false);
+
+    try {
+      if (this.view === "PUZZLE8") {
+        this.result = await this._postJson("/api/puzzle8/solve", {
+          state: this.p8Start,
+          algo: this.algo,
+          depth_limit: this.p8DepthLimit,
+          dls_limit: this.p8DlsLimit,
+          ids_max_depth: this.p8IdsMax,
+        });
+      } else {
+        this.result = await this._postJson("/api/vacuum/solve", {
+          state: this.vacStart,
+          algo: this.algo,
+          priority_mode: this.vacPriority,
+          dls_limit: this.vacDlsLimit,
+        });
+      }
+
+      this.compareCache[this.algo] = this.result;
+      this.mode = "search";
+      const costTxt = this.result.found ? ` • Cost: ${this.result.total_cost}` : "";
+      this._appendLog(`Duyệt ${this.algo}`, `${this.result.expanded_count} node${costTxt}`, null, "banner");
+      this._syncControls();
+      this._renderStats();
+      this._renderCompare();
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  _syncControls() {
+    const busy = this._isBusy();
+    const th = ALGO_THEME[this.algo];
+
+    $("algo-dropdown-btn").disabled = busy;
+    $("algo-dot").style.background = th.color;
+    $("algo-label").textContent = this.algo;
+    $("algo-label").style.color = th.color;
+
+    const tipMap = this.view === "PUZZLE8" ? ALGO_TIPS.puzzle8 : ALGO_TIPS.vacuum;
+    $("algo-tip").textContent = tipMap[this.algo];
+    $("algo-tip").style.color = th.color;
+
+    for (const item of $("algo-dropdown-menu").children) {
+      const opt = item.dataset.algo;
+      const optTh = ALGO_THEME[opt];
+      const sel = opt === this.algo;
+      item.classList.toggle("selected", sel);
+      item.style.background = sel ? optTh.bg : "";
+      item.style.borderColor = sel ? optTh.color : "transparent";
+      item.style.color = sel ? optTh.color : "";
+    }
+
+    if (this.view === "PUZZLE8") {
+      const hasLim = this.algo === "DFS" || this.algo === "DLS" || this.algo === "IDS";
+      $("btn-lim-minus").disabled = busy || !hasLim;
+      $("btn-lim-plus").disabled = busy || !hasLim;
+      $("btn-sh-minus").disabled = busy;
+      $("btn-sh-plus").disabled = busy;
+      $("sh-value").textContent = String(this.p8ShuffleN);
+
+      if (this.algo === "DLS") {
+        $("lim-label").textContent = "Giới hạn (DLS):";
+        $("lim-value").textContent = String(this.p8DlsLimit);
+        $("lim-value").style.color = ALGO_THEME.DLS.color;
+      } else if (this.algo === "IDS") {
+        $("lim-label").textContent = "Max depth (IDS):";
+        $("lim-value").textContent = String(this.p8IdsMax);
+        $("lim-value").style.color = ALGO_THEME.IDS.color;
+      } else if (this.algo === "DFS") {
+        $("lim-label").textContent = "Giới hạn (DFS):";
+        $("lim-value").textContent = String(this.p8DepthLimit);
+        $("lim-value").style.color = ALGO_THEME.DFS.color;
+      } else {
+        $("lim-label").textContent = "Giới hạn sâu:";
+        $("lim-value").textContent = "—";
+        $("lim-value").style.color = "var(--muted)";
+      }
+    } else if (this.view === "VACUUM") {
+      $("btn-prio-suck").disabled = busy;
+      $("btn-prio-move").disabled = busy;
+      $("btn-prio-suck").classList.toggle("active", this.vacPriority === "suck_first");
+      $("btn-prio-move").classList.toggle("active", this.vacPriority === "move_first");
+      $("vac-lim-row").classList.toggle("hidden", this.algo !== "DLS");
+      $("vlim-value").textContent = String(this.vacDlsLimit);
+      $("btn-vlim-minus").disabled = busy;
+      $("btn-vlim-plus").disabled = busy;
+    }
+
+    $("btn-p8-shuffle").disabled = busy;
+    $("btn-vac-random").disabled = busy;
+    $("btn-vac-swap").disabled = busy;
+    $("btn-run").disabled = busy;
+    $("btn-pause").disabled = !busy;
+    $("btn-pause").textContent = this.paused ? "Tiếp tục" : "Tạm dừng";
+  }
+
+  _renderMiniGrid(container, state, isGoal = false) {
+    container.innerHTML = "";
+    container.classList.toggle("goal", isGoal);
+    for (let i = 0; i < 9; i++) {
+      const v = state[i];
+      const cell = document.createElement("div");
+      cell.className = "mini-cell";
+      if (v === 0) {
+        cell.classList.add("empty");
+      } else {
+        cell.textContent = String(v);
+        if (GOAL_P8[i] === v) cell.classList.add("ok");
+      }
+      container.appendChild(cell);
+    }
+  }
+
+  _renderMiniStart() {
+    this._renderMiniGrid($("mini-start"), this.p8Start, false);
+  }
+
+  _renderMiniGoal() {
+    this._renderMiniGrid($("mini-goal"), GOAL_P8, true);
+  }
+
+  _makeLogThumb(state) {
+    if (this.view === "PUZZLE8") {
+      const g = document.createElement("div");
+      g.className = "mini-grid tiny";
+      this._renderMiniGrid(g, state, false);
+      return g;
+    }
+    const wrap = document.createElement("div");
+    wrap.className = "mini-rooms";
+    for (let i = 0; i < 2; i++) {
+      const box = document.createElement("div");
+      const dirty = state[1 + i] === 1;
+      box.className = `mini-room-box${dirty ? " dirty" : ""}`;
+      box.textContent = "AB"[i];
+      if (state[0] === i) {
+        const dot = document.createElement("span");
+        dot.className = "bot-dot";
+        box.appendChild(dot);
+      }
+      wrap.appendChild(box);
+    }
+    return wrap;
+  }
+
+  _appendLog(title, sub, state, kind = "normal") {
+    const list = $("log-list");
+    for (const child of list.children) child.classList.remove("latest");
+
+    const card = document.createElement("div");
+    card.className = "log-card";
+    if (kind === "banner") card.classList.add("banner");
+    else if (kind === "hl") card.classList.add("hl");
+    else card.classList.add("latest");
+
+    if (state) card.appendChild(this._makeLogThumb(state));
+
+    const txt = document.createElement("div");
+    txt.className = "log-text";
+    txt.innerHTML = `<div class="log-title">${title}</div><div class="log-sub">${sub}</div>`;
+    card.appendChild(txt);
+    list.appendChild(card);
+
+    while (list.children.length > 350) {
+      list.removeChild(list.firstChild);
+    }
+    list.scrollTop = list.scrollHeight;
+  }
+
+  _renderStats() {
+    const res = this.result;
+    const th = ALGO_THEME[this.algo];
+    $("stat-algo").textContent = this.algo;
+    $("stat-algo").style.color = th.color;
+
+    if (!res) {
+      $("stat-expanded").textContent = "—";
+      $("stat-steps").textContent = "—";
+      $("stat-steps").style.color = "var(--muted)";
+      $("stat-cost").textContent = "—";
+      $("stat-time").textContent = "—";
+      $("vac-plan-text").textContent = "—";
+      $("progress-fill").style.width = "0%";
+      return;
+    }
+
+    const totalFrames = res.expanded_frames.length;
+    const shownNodes = this.mode === "search"
+      ? (this.frameIdx > 0 ? res.expanded_frames[Math.min(this.frameIdx - 1, totalFrames - 1)][0] : 0)
+      : res.expanded_count;
+
+    $("stat-expanded").textContent = `${shownNodes} / ${res.expanded_count}`;
+    $("stat-steps").textContent = res.found ? String(res.actions.length) : "Không thấy";
+    $("stat-steps").style.color = res.found ? "var(--green)" : "var(--red)";
+    $("stat-cost").textContent = res.found ? String(res.total_cost) : "—";
+    $("stat-time").textContent = `${res.time_ms.toFixed(1)} ms`;
+
+    if (this.view === "VACUUM") {
+      $("vac-plan-text").textContent = res.found
+        ? (res.actions.length ? res.actions.join(" -> ") : "0 bước (Đã sạch)")
+        : "—";
+    }
+
+    let ratio = 0;
+    if (this.mode === "done") ratio = 1;
+    else if (this.mode === "solve") ratio = this.solIdx / Math.max(1, res.actions.length);
+    else if (this.mode === "search" && totalFrames > 0) ratio = this.frameIdx / totalFrames;
+
+    $("progress-fill").style.width = `${Math.min(100, ratio * 100)}%`;
+    $("progress-fill").style.background = (this.mode === "solve" || this.mode === "done") ? "var(--green)" : th.color;
+  }
+
+  _renderCompare() {
+    const defs = [
+      [
+        { name: "BFS", sub: "Queue" },
+        { name: "DFS", sub: this.view === "PUZZLE8" ? `lim=${this.p8DepthLimit}` : "Stack" },
+        { name: "DLS", sub: `lim=${this.view === "PUZZLE8" ? this.p8DlsLimit : this.vacDlsLimit}` },
+        { name: "IDS", sub: this.view === "PUZZLE8" ? `max=${this.p8IdsMax}` : "Iter" },
+      ],
+      [
+        { name: "UCS", sub: "Min Cost" },
+        { name: "Greedy BFS", sub: "h(n)" },
+        { name: "A*", sub: "g+h" },
+      ],
+    ];
+
+    const targets = [$("compare-row-1"), $("compare-row-2")];
+    for (let r = 0; r < 2; r++) {
+      const container = targets[r];
+      container.innerHTML = "";
+      for (const item of defs[r]) {
+        const th = ALGO_THEME[item.name];
+        const data = this.compareCache[item.name];
+        const box = document.createElement("div");
+        box.className = "cmp-box";
+        box.style.background = th.bg;
+        box.style.borderColor = th.color;
+        box.style.borderWidth = item.name === this.algo ? "2px" : "1px";
+
+        const rightTxt = data ? `${data.time_ms.toFixed(1)}ms` : item.sub;
+        let statHtml = `<div class="cmp-stat" style="color:var(--muted)">—</div>`;
+        if (data) {
+          const nStr = `${fmtNodes(data.expanded_count)}n`;
+          if (data.found) {
+            statHtml = `<div class="cmp-stat" style="color:var(--green)">${nStr} • ${data.actions.length}b • C:${data.total_cost}</div>`;
+          } else {
+            statHtml = `<div class="cmp-stat" style="color:var(--red)">${nStr} • Không thấy</div>`;
+          }
+        }
+        box.innerHTML = `
+          <div class="cmp-top">
+            <span class="cmp-name" style="color:${th.color}">${item.name}</span>
+            <span class="cmp-sub">${rightTxt}</span>
+          </div>
+          ${statHtml}
+        `;
+        container.appendChild(box);
+      }
+    }
+  }
+
+  _beginSolveStep(stepIdx) {
+    const acts = this.result.actions;
+    const path = this.result.path;
+    const costs = this.result.action_costs;
+    const actName = acts[stepIdx];
+    const stepCost = costs[stepIdx];
+    let cumCost = 0;
+    for (let i = 0; i <= stepIdx; i++) cumCost += costs[i];
+
+    const v = Number($("speed-slider").value);
+    if (this.view === "PUZZLE8") {
+      const prevSt = path[stepIdx];
+      const nextSt = path[stepIdx + 1];
+      const movedVal = prevSt[nextSt.indexOf(0)];
+      const dur = Math.max(0.22, 0.82 - (v / 100) * 0.56);
+      this.scene3d?.setState(nextSt, true, dur * 0.92);
+      this._appendLog(
+        `Bước ${stepIdx + 1}/${acts.length}: Số ${movedVal}`,
+        `${actName} (+${stepCost} | Tổng: ${cumCost})`,
+        nextSt,
+        "hl"
+      );
+      return dur;
+    } else {
+      const fromSt = path[stepIdx];
+      const toSt = path[stepIdx + 1];
+      const movingFloors = fromSt[0] !== toSt[0];
+      const dur = movingFloors
+        ? Math.max(0.45, 1.45 - (v / 100) * 0.95)
+        : Math.max(0.28, 1.05 - (v / 100) * 0.72);
+      this.scene3d?.startStep(fromSt, toSt, actName, dur * 0.92);
+      const desc = `Bot:${"AB"[toSt[0]]} | A:${toSt[1] ? "Bẩn" : "Sạch"} B:${toSt[2] ? "Bẩn" : "Sạch"}`;
+      this._appendLog(
+        `Bước ${stepIdx + 1}: ${actName}`,
+        `${desc} (+${stepCost} | Tổng: ${cumCost})`,
+        toSt,
+        "hl"
+      );
+      return dur;
+    }
+  }
+
+  _tickLoop() {
+    requestAnimationFrame(() => this._tickLoop());
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - this.lastTime) / 1000);
+    this.lastTime = now;
+
+    if (!this._isBusy() || this.paused || !this.result) return;
+
+    const v = Number($("speed-slider").value);
+    const frames = this.result.expanded_frames;
+
+    if (this.mode === "search") {
+      const rate = this.view === "PUZZLE8"
+        ? 4 + Math.pow(v / 100, 2) * 160
+        : 2 + (v / 100) * 14;
+      this.accum += rate * dt;
+      const steps = Math.floor(this.accum);
+      this.accum -= steps;
+
+      for (let i = 0; i < steps && this.frameIdx < frames.length; i++) {
+        const [nodeNum, st, metric] = frames[this.frameIdx];
+        this.frameIdx += 1;
+        if (this.view === "PUZZLE8") {
+          this.scene3d?.setState(st, false);
+          const okCnt = st.reduce((acc, val, idx) => acc + (idx < 8 && val === GOAL_P8[idx] ? 1 : 0), 0);
+          const mLabel = { UCS: "Cost", "Greedy BFS": "h", "A*": "f" }[this.algo] || "Độ sâu";
+          this._appendLog(`Node #${nodeNum} (${mLabel} ${metric})`, `Đúng ${okCnt}/8`, st, "normal");
+        } else {
+          const mLabel = { UCS: "Chi phí", "Greedy BFS": "h", "A*": "f" }[this.algo] || "Độ sâu";
+          const desc = `Bot:${"AB"[st[0]]} | A:${st[1] ? "Bẩn" : "Sạch"} B:${st[2] ? "Bẩn" : "Sạch"}`;
+          this._appendLog(`Node #${nodeNum} (${mLabel} ${metric})`, desc, st, "normal");
+        }
+      }
+
+      if (this.frameIdx >= frames.length) {
+        if (this.result.found) {
+          this.mode = "solve";
+          this.solIdx = 0;
+          this.stepElapsed = 0;
+          if (this.view === "PUZZLE8") {
+            this.scene3d?.setState(this.p8Start, false);
+          } else {
+            this.scene3d?.setState(this.vacStart);
+          }
+          this._appendLog(
+            "Tìm thấy đích!",
+            `${this.result.actions.length} bước • Cost = ${this.result.total_cost}`,
+            null,
+            "banner"
+          );
+          if (this.result.actions.length > 0) {
+            this.currentStepDur = this._beginSolveStep(0);
+          } else {
+            this.mode = "done";
+            if (this.view === "PUZZLE8") this.scene3d?.playVictoryWave();
+            this._syncControls();
+          }
+        } else {
+          this.mode = "done";
+          this._appendLog("Không tìm thấy", `Đã duyệt ${this.result.expanded_count} node`, null, "banner");
+          this._syncControls();
+        }
+      }
+      this._renderStats();
+    } else if (this.mode === "solve") {
+      this.stepElapsed += dt;
+      if (this.stepElapsed >= this.currentStepDur) {
+        this.stepElapsed = 0;
+        this.solIdx += 1;
+        if (this.solIdx < this.result.actions.length) {
+          this.currentStepDur = this._beginSolveStep(this.solIdx);
+        } else {
+          this.mode = "done";
+          if (this.view === "PUZZLE8") {
+            this.scene3d?.playVictoryWave();
+          }
+          this._syncControls();
+        }
+      }
+      this._renderStats();
+    }
+  }
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  new SearchLabApp();
+});

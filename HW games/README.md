@@ -1,72 +1,82 @@
-# AI Search Lab — 8-Puzzle & Vacuum World
-Trực quan hóa thuật toán tìm kiếm không gian trạng thái trong Trí tuệ Nhân tạo với giao diện Dark Theme hiện đại trên Pygame.
+# AI Search Lab — 8-Puzzle & Vacuum World 3D
+
+Ứng dụng mô phỏng các thuật toán tìm kiếm trong Trí tuệ nhân tạo (AI) với giao diện đồ họa 3D trên trình duyệt web, sử dụng **Python** làm máy chủ cục bộ và **Three.js** để hiển thị 3D.
 
 ---
 
-## 📁 Cấu trúc thư mục (HW games)
+## 1. Thuật toán hỗ trợ
 
-```text
-d:\UTE\AI\HW games\
-├── common/                  # Các thành phần giao diện & tiện ích chung
-│   ├── __init__.py
-│   └── ui.py                # Bảng màu Dark Mode, Anti-aliasing, Button, Slider, Typography
-│
-├── puzzle8/                 # Module Bài toán 8-Puzzle (Trượt số 3×3)
-│   ├── __init__.py
-│   ├── solver.py            # Thuật toán BFS, DFS, UCS (Tách biệt logic thuật toán)
-│   └── app.py               # Giao diện Pygame 3 panel, animation mượt mà, so sánh 3 thuật toán
-│
-├── vacuum/                  # Module Bài toán Thế giới máy hút bụi (Vacuum World 2 phòng A & B)
-│   ├── __init__.py
-│   ├── solver.py            # Thuật toán BFS, DFS, UCS (Tách biệt logic thuật toán)
-│   └── app.py               # Giao diện Pygame robot LED, vortex hút bụi, so sánh trực quan
-│
-├── menu.py                  # Màn hình Menu chọn game (2 Card tương tác hiệu ứng phát sáng)
-├── main.py                  # File chạy chính kết nối toàn bộ hệ thống
-├── run.bat                  # Script khởi chạy 1-click tiện lợi
-└── requirements.txt         # Thư viện yêu cầu (pygame)
-```
+| STT | Thuật toán | Mô tả ngắn |
+| :-: | :--- | :--- |
+| 1 | **BFS** | Tìm kiếm theo chiều rộng (Breadth-First Search) |
+| 2 | **DFS** | Tìm kiếm theo chiều sâu (Depth-First Search) |
+| 3 | **DLS** | Tìm kiếm theo chiều sâu có giới hạn (Depth-Limited Search) |
+| 4 | **IDS** | Tìm kiếm sâu dần lặp lại (Iterative Deepening Search) |
+| 5 | **UCS** | Tìm kiếm chi phí đồng nhất (Uniform Cost Search) |
+| 6 | **Greedy BFS** | Tìm kiếm tham lam theo heuristic `h(n)` |
+| 7 | **A\*** | Tìm kiếm tối ưu theo `f(n) = g(n) + h(n)` |
+
+> **Quy ước chi phí (UCS):**
+> • **8-Puzzle:** Lên / Xuống = `1` • Trái / Phải = `2`
+> • **Vacuum World:** Hút bụi (`Suck`) = `2` • Di chuyển (`Left` / `Right`) = `1`
 
 ---
 
-## 🚀 Cách khởi chạy
+## 2. Hai trò chơi trong ứng dụng
 
-Mở terminal hoặc PowerShell tại thư mục `d:\UTE\AI\HW games`:
+### • 8-Puzzle 3D
+- Bảng `3x3` các khối số 3D với hiệu ứng văng ra và đập vào ô đích khi di chuyển.
+- Cho phép chọn số bước trộn, chỉnh giới hạn độ sâu (cho `DFS` / `DLS` / `IDS`), xem trước trạng thái ban đầu và lịch sử từng bước giải.
 
-### Cách 1: Chạy file tiện ích (Khuyên dùng)
-Double click vào file `run.bat` hoặc gõ trong terminal:
-```powershell
-.\run.bat
-```
+### • Vacuum World 3D
+- Mô hình ngôi nhà **Mystery Shack (Gravity Falls)** hình chữ L gồm 2 phòng thông nhau (`Phòng A` và `Phòng B`), có nội thất Gift Shop cùng ngoại cảnh sân cỏ, đường đất.
+- Robot hút bụi tự động di chuyển và làm sạch theo thuật toán đã chọn.
+- Hỗ trợ chọn ưu tiên hành động (`Suck` trước hoặc `Left / Right` trước) và bật/tắt chế độ **Xem mặt tiền / Mở bên trong**.
 
-### Cách 2: Chạy trực tiếp bằng Python
-```powershell
-# Chạy với Python 3.12 (nơi đã cài pygame):
-& "C:\Users\trong\AppData\Local\Programs\Python\Python312\python.exe" main.py
+---
 
-# Hoặc nếu python trong terminal đã nhận thư viện pygame:
+## 3. Yêu cầu & Hướng dẫn chạy
+
+**Yêu cầu hệ thống:**
+• **Python 3** (không cần cài thêm thư viện ngoài).
+• Trình duyệt web hiện đại có kết nối internet để tải **Three.js**.
+
+**Cách chạy:**
+• **Cách 1:** Nhấn đúp chuột vào file `run.bat`.
+• **Cách 2:** Mở terminal tại thư mục `HW games` và chạy:
+
+```bash
 python main.py
 ```
 
----
-
-## 🧠 Các thuật toán đã triển khai
-
-| Thuật toán | Cấu trúc dữ liệu | Mục tiêu tối ưu | Tính chất |
-| :--- | :--- | :--- | :--- |
-| **BFS** (Breadth-First Search) | Hàng đợi (Queue FIFO) | Số bước đi ít nhất ($d$) | Hoàn chỉnh, tối ưu về số bước |
-| **DFS** (Depth-First Search) | Ngăn xếp (Stack LIFO) | Đi sâu theo nhánh | Giới hạn độ sâu để tránh chu trình |
-| **UCS** (Uniform Cost Search) | Hàng đợi ưu tiên (Priority Queue) | **Tổng chi phí nhỏ nhất ($g(n)$)** | Tối ưu về chi phí tích lũy |
-
-### Quy định chi phí (Action Costs):
-1. **8-Puzzle:**
-   - Trượt **Trái (Left)** / **Phải (Right)**: $\text{cost} = 2$
-   - Trượt **Lên (Up)** / **Xuống (Down)**: $\text{cost} = 1$
-   - *Đặc điểm:* UCS sẽ ưu tiên trượt theo chiều dọc (chi phí 1) trước chiều ngang (chi phí 2), đảm bảo tổng chi phí đến đích là thấp nhất.
-
-2. **Vacuum World:**
-   - Hành động **Hút bụi (Suck)**: $\text{cost} = 2$
-   - Hành động **Sang trái (Left)** / **Sang phải (Right)**: $\text{cost} = 1$
-   - *Đặc điểm:* Khi ưu tiên di chuyển trước hút bụi, DFS đi vòng 4 bước tốn chi phí 6; trong khi BFS và UCS chọn chuỗi hành động 3 bước tối ưu với chi phí 5.
+Trình duyệt sẽ tự động mở giao diện chọn trò chơi.
 
 ---
+
+## 4. Cấu trúc thư mục
+
+```text
+HW games/
+├── main.py                → Máy chủ web cục bộ và API giải thuật toán
+├── run.bat                → File chạy nhanh trên Windows
+├── README.md              → Tài liệu hướng dẫn
+├── puzzle8/
+│   └── solver.py          → Cài đặt thuật toán cho 8-Puzzle
+├── vacuum/
+│   └── solver.py          → Cài đặt thuật toán cho Vacuum World
+└── web3d/
+    ├── index.html         → Giao diện trang web chính
+    ├── style.css          → Định dạng giao diện
+    ├── app.js             → Điều khiển, lịch sử và so sánh thuật toán
+    ├── scene_puzzle8.js   → Cảnh 3D trò chơi 8-Puzzle
+    └── scene_vacuum.js    → Cảnh 3D ngôi nhà Mystery Shack
+```
+
+---
+
+## 5. Thao tác cơ bản
+
+- **Giữ và kéo chuột:** Xoay góc nhìn `360°`.
+- **Cuộn con lăn chuột:** Phóng to / thu nhỏ.
+- **Click ô số / phòng A, B:** Đổi trạng thái thủ công.
+- **Nút `Menu` hoặc phím `ESC`:** Quay lại màn hình chọn trò chơi.

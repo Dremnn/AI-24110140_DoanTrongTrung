@@ -1,18 +1,16 @@
 @echo off
 chcp 65001 > nul
-echo ===================================================
-echo     AI Search Lab - 8-Puzzle ^& Vacuum World
-echo     BFS * DFS * UCS (Dark Mode UI)
-echo ===================================================
+title AI Search Lab 3D
 
-set "PY312=C:\Users\%USERNAME%\AppData\Local\Programs\Python\Python312\python.exe"
-
-if exist "%PY312%" (
-    echo Dang khoi chay bang Python 3.12: %PY312%
-    "%PY312%" "%~dp0main.py"
+where python > nul 2>&1
+if %errorlevel%==0 (
+    python "%~dp0main.py" %*
+) else if exist "C:\Users\%USERNAME%\AppData\Local\Programs\Python\Python312\python.exe" (
+    "C:\Users\%USERNAME%\AppData\Local\Programs\Python\Python312\python.exe" "%~dp0main.py" %*
 ) else (
-    echo Dang khoi chay bang python he thong...
-    python "%~dp0main.py"
+    echo [LOI] Khong tim thay Python trong he thong!
+    pause > nul
+    exit /b 1
 )
 
 if errorlevel 1 (

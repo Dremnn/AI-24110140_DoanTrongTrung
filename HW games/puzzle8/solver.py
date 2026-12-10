@@ -1,8 +1,6 @@
 """
 8-PUZZLE — Thuật toán tìm kiếm không gian trạng thái:
-- BFS (Breadth-First Search - Hàng đợi Queue)
-- DFS (Depth-First Search - Ngăn xếp Stack có giới hạn độ sâu)
-- UCS (Uniform Cost Search - Hàng đợi ưu tiên Priority Queue)
+- BFS, DFS, DLS, IDS, UCS, Greedy BFS, A*
 
 Quy định chi phí bước đi (Action Costs):
 - Trái (Left) / Phải (Right): cost = 2
@@ -106,13 +104,8 @@ def bfs(start):
     return build_result(parent, expanded, False, t0)
 
 
-def dfs(start, limit=25, cap=250000):
-    """
-    DFS (Depth-First Search):
-    - Ngăn xếp (Stack - LIFO) có Giới hạn độ sâu (Depth Limit).
-    - Cắm sâu theo một nhánh ngẫu nhiên tới khi chạm ngõ cụt thì quay lui.
-    """
-    t0 = time.time()
+def _dls_pass(start, limit, max_expand=250000):
+    """Một lượt tìm kiếm giới hạn độ sâu; trả về (found, parent, expanded)."""
     best_depth = {start: 0}
     parent = {start: None}
     stack = [(start, 0)]
@@ -124,8 +117,8 @@ def dfs(start, limit=25, cap=250000):
             continue
         expanded.append((s, d))
         if s == GOAL:
-            return build_result(parent, expanded, True, t0)
-        if len(expanded) >= cap:
+            return True, parent, expanded
+        if len(expanded) >= max_expand:
             break
         if d >= limit:
             continue
@@ -137,15 +130,104 @@ def dfs(start, limit=25, cap=250000):
                 parent[nxt] = (s, act)
                 stack.append((nxt, nd))
 
-    return build_result(parent, expanded, False, t0)
+    return False, parent, expanded
+
+
+def dfs(start, limit=25, cap=250000):
+    """DFS (Depth-First Search) với giới hạn độ sâu."""
+    t0 = time.time()
+    found, parent, expanded = _dls_pass(start, limit, cap)
+    return build_result(parent, expanded, found, t0)
 
 
 def dls(start, limit=2, cap=250000):
-    """
-    DLS (Depth-Limited Search):
-    - Tìm kiếm theo chiều sâu với giới hạn độ sâu cố định (mặc định limit = 2).
-    """
+    """DLS (Depth-Limited Search) với giới hạn độ sâu cố định (mặc định limit = 2)."""
     return dfs(start, limit=limit, cap=cap)
+
+
+def ids(start, max_depth=30, cap=250000):
+    """IDS (Iterative Deepening Search) lặp sâu dần từ 0..max_depth."""
+    t0 = time.time()
+    all_expanded = []
+    for limit in range(max_depth + 1):
+        rem = cap - len(all_expanded)
+        if rem <= 0:
+            break
+        found, parent, iter_exp = _dls_pass(start, limit, rem)
+        all_expanded.extend(iter_exp)
+        if found:
+            return build_result(parent, all_expanded, True, t0)
+        if len(all_expanded) >= cap:
+            break
+    return build_result({start: None}, all_expanded, False, t0)
+
+
+def heuristic(state):
+    """Weighted Manhattan Distance theo chi phí bước (Lên/Xuống=1, Trái/Phải=2)."""
+    h = 0
+    for i, v in enumerate(state):
+        if v == 0:
+            continue
+        r, c = divmod(i, 3)
+        gr, gc = divmod(v - 1, 3)
+        h += abs(r - gr) * 1 + abs(c - gc) * 2
+    return h
+
+
+def greedy_bfs(start):
+    """Greedy Best-First Search: mở rộng nút có heuristic h(n) nhỏ nhất."""
+    t0 = time.time()
+    counter = 0
+    h0 = heuristic(start)
+    pq = [(h0, counter, start)]
+    parent = {start: None}
+    expanded = []
+
+    while pq:
+        h_val, _, s = heapq.heappop(pq)
+        expanded.append((s, h_val))
+        if s == GOAL:
+            return build_result(parent, expanded, True, t0)
+
+        for act, nxt, _ in neighbors(s):
+            if nxt not in parent:
+                parent[nxt] = (s, act)
+                counter += 1
+                heapq.heappush(pq, (heuristic(nxt), counter, nxt))
+
+    return build_result(parent, expanded, False, t0)
+
+
+def astar(start):
+    """A* Search: mở rộng nút có f(n) = g(n) + h(n) nhỏ nhất."""
+    t0 = time.time()
+    counter = 0
+    h0 = heuristic(start)
+    pq = [(h0, h0, counter, start)]
+    cost_so_far = {start: 0}
+    parent = {start: None}
+    expanded = []
+
+    while pq:
+        f_val, h_val, _, s = heapq.heappop(pq)
+        g_val = f_val - h_val
+        if g_val > cost_so_far.get(s, float("inf")):
+            continue
+
+        expanded.append((s, f_val))
+        if s == GOAL:
+            return build_result(parent, expanded, True, t0)
+
+        for act, nxt, step_cost in neighbors(s):
+            new_g = g_val + step_cost
+            if nxt not in cost_so_far or new_g < cost_so_far[nxt]:
+                cost_so_far[nxt] = new_g
+                parent[nxt] = (s, act)
+                nh = heuristic(nxt)
+                counter += 1
+                heapq.heappush(pq, (new_g + nh, nh, counter, nxt))
+
+    return build_result(parent, expanded, False, t0)
 
 
 def ucs(start):

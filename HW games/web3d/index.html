@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Search Lab 3D — 8-Puzzle &amp; Vacuum World</title>
+  <link rel="stylesheet" href="/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- MENU VIEW -->
+  <section id="menu-view" class="menu-view">
+    <div class="menu-bg-glow"></div>
+    <header class="menu-header">
+      <div class="badge-pill">THREE.JS REALTIME 3D</div>
+      <h1>AI SEARCH LAB 3D</h1>
+      <p class="menu-sub">BFS • DFS • DLS • IDS • UCS • Greedy BFS • A*</p>
+    </header>
+
+    <div class="menu-cards">
+      <div id="card-puzzle8" class="menu-card card-cyan">
+        <div class="card-tag tag-cyan">3×3 • 3D</div>
+        <h2>8-PUZZLE</h2>
+        <div class="card-preview p8-svg-wrap" aria-hidden="true">
+          <div class="iso-board">
+            <span class="iso-tile ok">1</span>
+            <span class="iso-tile ok">2</span>
+            <span class="iso-tile ok">3</span>
+            <span class="iso-tile">8</span>
+            <span class="iso-tile empty"></span>
+            <span class="iso-tile">4</span>
+            <span class="iso-tile">7</span>
+            <span class="iso-tile">6</span>
+            <span class="iso-tile">5</span>
+          </div>
+        </div>
+        <div class="card-meta">
+          <p>Cost: Lên / Xuống = 1 • Trái / Phải = 2</p>
+          <p>BFS, DFS, DLS, IDS, UCS, Greedy, A*</p>
+        </div>
+        <button id="btn-play-p8" class="btn btn-cyan btn-lg" type="button">CHƠI 8-PUZZLE 3D ▶</button>
+      </div>
+
+      <div id="card-vacuum" class="menu-card card-green">
+        <div class="card-tag tag-green">2 PHÒNG • 3D</div>
+        <h2>VACUUM WORLD</h2>
+        <div class="card-preview vac-svg-wrap" aria-hidden="true">
+          <div class="mini-chamber clean">
+            <span class="ch-lbl">A</span>
+            <div class="mini-bot"><span></span><span></span></div>
+          </div>
+          <div class="mini-corridor"></div>
+          <div class="mini-chamber dirty">
+            <span class="ch-lbl">B</span>
+            <div class="mini-dust"><i></i><i></i><i></i></div>
+          </div>
+        </div>
+        <div class="card-meta">
+          <p>Cost: Hút = 2 • Trái / Phải = 1</p>
+          <p>BFS, DFS, DLS, IDS, UCS, Greedy, A*</p>
+        </div>
+        <button id="btn-play-vac" class="btn btn-green btn-lg" type="button">CHƠI VACUUM 3D ▶</button>
+      </div>
+    </div>
+
+    <footer class="menu-footer">
+      Kéo chuột để xoay 360° • Cuộn để zoom • ESC để quay lại Menu
+    </footer>
+  </section>
+
+  <!-- GAME VIEW -->
+  <section id="game-view" class="game-view hidden">
+    <!-- LEFT CONTROL PANEL -->
+    <aside class="left-panel">
+      <div class="left-header">
+        <button id="btn-back-menu" class="btn btn-ghost btn-sm" type="button">← Menu</button>
+        <h2 id="game-title" class="game-title">8-PUZZLE</h2>
+      </div>
+
+      <div class="control-group">
+        <label class="ctrl-label">Thuật toán</label>
+        <div id="algo-dropdown" class="dropdown">
+          <button id="algo-dropdown-btn" class="dropdown-btn" type="button" aria-expanded="false">
+            <span class="dd-left">
+              <span id="algo-dot" class="dot"></span>
+              <span id="algo-label">BFS</span>
+            </span>
+            <svg class="chevron" viewBox="0 0 12 8" width="12" height="8" aria-hidden="true">
+              <polygon points="1,1 11,1 6,7" fill="currentColor"></polygon>
+            </svg>
+          </button>
+          <div id="algo-dropdown-menu" class="dropdown-menu hidden"></div>
+        </div>
+        <div id="algo-tip" class="algo-tip">Queue (FIFO) • Ít bước nhất</div>
+      </div>
+
+      <!-- 8-PUZZLE SPECIFIC CONTROLS -->
+      <div id="p8-controls" class="control-group">
+        <div id="lim-row" class="stepper-row">
+          <span id="lim-label" class="stepper-lbl">Giới hạn sâu:</span>
+          <div class="stepper">
+            <button id="btn-lim-minus" class="btn btn-step" type="button">-</button>
+            <span id="lim-value" class="step-val">—</span>
+            <button id="btn-lim-plus" class="btn btn-step" type="button">+</button>
+          </div>
+        </div>
+
+        <div class="stepper-row">
+          <span class="stepper-lbl">Bước trộn:</span>
+          <div class="stepper">
+            <button id="btn-sh-minus" class="btn btn-step btn-amber" type="button">-</button>
+            <span id="sh-value" class="step-val text-amber">14</span>
+            <button id="btn-sh-plus" class="btn btn-step btn-amber" type="button">+</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- VACUUM SPECIFIC CONTROLS -->
+      <div id="vac-controls" class="control-group hidden">
+        <label class="ctrl-label">Ưu tiên hành động</label>
+        <div class="prio-stack">
+          <button id="btn-prio-suck" class="btn btn-prio active" type="button">Ưu tiên: Suck</button>
+          <button id="btn-prio-move" class="btn btn-prio" type="button">Ưu tiên: Left / Right</button>
+        </div>
+        <div id="vac-lim-row" class="stepper-row hidden">
+          <span class="stepper-lbl">Giới hạn (DLS):</span>
+          <div class="stepper">
+            <button id="btn-vlim-minus" class="btn btn-step" type="button">-</button>
+            <span id="vlim-value" class="step-val text-pink">2</span>
+            <button id="btn-vlim-plus" class="btn btn-step" type="button">+</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- SPEED SLIDER -->
+      <div class="control-group">
+        <div class="slider-head">
+          <label class="ctrl-label" for="speed-slider">Tốc độ</label>
+          <span id="speed-val" class="speed-val">62%</span>
+        </div>
+        <input id="speed-slider" class="slider" type="range" min="1" max="100" value="62" />
+      </div>
+
+      <!-- ACTION BUTTONS -->
+      <div class="control-group actions-stack">
+        <button id="btn-p8-shuffle" class="btn btn-amber" type="button">Trộn ngẫu nhiên</button>
+        <button id="btn-vac-random" class="btn btn-amber hidden" type="button">Ngẫu nhiên</button>
+        <button id="btn-vac-swap" class="btn btn-cyan hidden" type="button">Đổi phòng Robot</button>
+        <button id="btn-run" class="btn btn-green btn-run" type="button">Bắt đầu giải</button>
+        <div class="btn-row-2">
+          <button id="btn-pause" class="btn btn-cyan" type="button" disabled>Tạm dừng</button>
+          <button id="btn-reset" class="btn btn-red" type="button">Đặt lại</button>
+        </div>
+      </div>
+
+      <!-- BOTTOM PREVIEW / TIP CARD -->
+      <div id="p8-preview-card" class="info-card">
+        <div class="mini-boards-pair">
+          <div class="mini-col">
+            <span class="mini-title text-cyan">Ban đầu</span>
+            <div id="mini-start" class="mini-grid"></div>
+          </div>
+          <div class="mini-col">
+            <span class="mini-title text-green">Đích (Goal)</span>
+            <div id="mini-goal" class="mini-grid"></div>
+          </div>
+        </div>
+        <div class="legend-row">
+          <span class="legend-item"><i class="lg-box ok"></i> Đúng vị trí</span>
+          <span class="legend-item"><i class="lg-box"></i> Chưa đúng</span>
+        </div>
+      </div>
+
+      <div id="vac-tip-card" class="info-card hidden">
+        <p class="tip-line">Click phòng A/B để chỉnh bụi</p>
+        <p class="tip-line">Kéo chuột xoay 3D • ESC về Menu</p>
+      </div>
+    </aside>
+
+    <!-- CENTER 3D STAGE + STATS + COMPARISON -->
+    <main class="center-panel">
+      <div id="viewport-wrap" class="viewport-wrap">
+        <div id="three-container" class="three-container"></div>
+        <div class="viewport-overlay">
+          <span class="hint-pill">Kéo xoay 360° • Cuộn zoom • Click tương tác</span>
+          <div class="overlay-actions">
+            <button id="btn-toggle-shell" class="btn btn-ghost btn-xs hidden" type="button">🏠 Xem mặt tiền</button>
+            <button id="btn-reset-cam" class="btn btn-ghost btn-xs" type="button">↺ Góc nhìn</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="stats-card" class="stats-card">
+        <div class="stats-grid">
+          <div class="stat-item">
+            <span class="stat-lbl">Thuật toán</span>
+            <strong id="stat-algo" class="stat-val">—</strong>
+          </div>
+          <div class="stat-item">
+            <span class="stat-lbl">Duyệt</span>
+            <strong id="stat-expanded" class="stat-val">—</strong>
+          </div>
+          <div class="stat-item">
+            <span class="stat-lbl">Bước</span>
+            <strong id="stat-steps" class="stat-val">—</strong>
+          </div>
+          <div class="stat-item">
+            <span class="stat-lbl">Cost</span>
+            <strong id="stat-cost" class="stat-val text-gold">—</strong>
+          </div>
+          <div class="stat-item">
+            <span class="stat-lbl">Thời gian</span>
+            <strong id="stat-time" class="stat-val text-amber">—</strong>
+          </div>
+        </div>
+        <div id="vac-plan-row" class="vac-plan-row hidden">
+          <span>Kế hoạch:</span> <strong id="vac-plan-text">—</strong>
+        </div>
+        <div class="progress-track">
+          <div id="progress-fill" class="progress-fill"></div>
+        </div>
+      </div>
+
+      <div id="compare-card" class="compare-card">
+        <div class="compare-header">SO SÁNH THUẬT TOÁN</div>
+        <div id="compare-row-1" class="compare-row row-4"></div>
+        <div id="compare-row-2" class="compare-row row-3"></div>
+      </div>
+    </main>
+
+    <!-- RIGHT HISTORY PANEL -->
+    <aside class="right-panel">
+      <div class="right-header">
+        <h2>LỊCH SỬ</h2>
+        <span class="right-sub">Cuộn để xem</span>
+      </div>
+      <div id="log-list" class="log-list"></div>
+    </aside>
+  </section>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

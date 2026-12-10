@@ -1,8 +1,6 @@
 """
 VACUUM WORLD (2 phòng A, B) — Thuật toán tìm kiếm không gian trạng thái:
-- BFS (Breadth-First Search - Hàng đợi Queue)
-- DFS (Depth-First Search - Ngăn xếp Stack)
-- UCS (Uniform Cost Search - Hàng đợi ưu tiên Priority Queue)
+- BFS, DFS, DLS, IDS, UCS, Greedy BFS, A*
 
 Quy định chi phí bước đi (Action Costs):
 - Hút bụi (Suck): cost = 2
@@ -124,9 +122,8 @@ def dfs(start, actions_order=ACTION_ORDERS["suck_first"]):
     return reconstruct(parent, None, expanded, False, t0)
 
 
-def dls(start, limit=2, actions_order=ACTION_ORDERS["suck_first"]):
-    """DLS (Depth-Limited Search): Tìm kiếm theo chiều sâu với giới hạn độ sâu (mặc định lim = 2)."""
-    t0 = time.time()
+def _dls_pass(start, limit, actions_order):
+    """Một lượt tìm kiếm giới hạn độ sâu; trả về (found, goal_state, parent, expanded)."""
     best_depth = {start: 0}
     parent = {start: None}
     stack = [(start, 0)]
@@ -138,7 +135,7 @@ def dls(start, limit=2, actions_order=ACTION_ORDERS["suck_first"]):
             continue
         expanded.append((state, depth))
         if goal_test(state):
-            return reconstruct(parent, state, expanded, True, t0)
+            return True, state, parent, expanded
         if depth >= limit:
             continue
 
@@ -149,6 +146,93 @@ def dls(start, limit=2, actions_order=ACTION_ORDERS["suck_first"]):
                 best_depth[nxt] = nd
                 parent[nxt] = (state, act)
                 stack.append((nxt, nd))
+
+    return False, None, parent, expanded
+
+
+def dls(start, limit=2, actions_order=ACTION_ORDERS["suck_first"]):
+    """DLS (Depth-Limited Search): Tìm kiếm theo chiều sâu với giới hạn độ sâu (mặc định lim = 2)."""
+    t0 = time.time()
+    found, goal_state, parent, expanded = _dls_pass(start, limit, actions_order)
+    return reconstruct(parent, goal_state, expanded, found, t0)
+
+
+def ids(start, max_depth=10, actions_order=ACTION_ORDERS["suck_first"]):
+    """IDS (Iterative Deepening Search): Lặp sâu dần từ 0..max_depth."""
+    t0 = time.time()
+    all_expanded = []
+    for limit in range(max_depth + 1):
+        found, goal_state, parent, iter_exp = _dls_pass(start, limit, actions_order)
+        all_expanded.extend(iter_exp)
+        if found:
+            return reconstruct(parent, goal_state, all_expanded, True, t0)
+    return reconstruct({start: None}, None, all_expanded, False, t0)
+
+
+def heuristic(state):
+    """Heuristic ước lượng chi phí tối thiểu còn lại (Suck=2, L/R=1)."""
+    pos, dust_a, dust_b = state
+    dirty = dust_a + dust_b
+    if dirty == 0:
+        return 0
+    other_dirty = dust_b if pos == 0 else dust_a
+    return dirty * ACTION_COSTS["Suck"] + (1 if other_dirty else 0)
+
+
+def greedy_bfs(start, actions_order=ACTION_ORDERS["suck_first"]):
+    """Greedy Best-First Search: Mở rộng nút có heuristic h(n) nhỏ nhất."""
+    t0 = time.time()
+    counter = 0
+    pq = [(heuristic(start), counter, start)]
+    parent = {start: None}
+    expanded = []
+
+    while pq:
+        h_val, _, s = heapq.heappop(pq)
+        expanded.append((s, h_val))
+        if goal_test(s):
+            return reconstruct(parent, s, expanded, True, t0)
+
+        for act in actions_order:
+            nxt = get_next_state(s, act)
+            if nxt not in parent:
+                parent[nxt] = (s, act)
+                counter += 1
+                heapq.heappush(pq, (heuristic(nxt), counter, nxt))
+
+    return reconstruct(parent, None, expanded, False, t0)
+
+
+def astar(start, actions_order=ACTION_ORDERS["suck_first"]):
+    """A* Search: Mở rộng nút có f(n) = g(n) + h(n) nhỏ nhất."""
+    t0 = time.time()
+    counter = 0
+    h0 = heuristic(start)
+    pq = [(h0, h0, counter, start)]
+    cost_so_far = {start: 0}
+    parent = {start: None}
+    expanded = []
+
+    while pq:
+        f_val, h_val, _, s = heapq.heappop(pq)
+        g_val = f_val - h_val
+        if g_val > cost_so_far.get(s, float("inf")):
+            continue
+
+        expanded.append((s, f_val))
+        if goal_test(s):
+            return reconstruct(parent, s, expanded, True, t0)
+
+        for act in actions_order:
+            step_cost = ACTION_COSTS[act]
+            nxt = get_next_state(s, act)
+            new_g = g_val + step_cost
+            if nxt not in cost_so_far or new_g < cost_so_far[nxt]:
+                cost_so_far[nxt] = new_g
+                parent[nxt] = (s, act)
+                nh = heuristic(nxt)
+                counter += 1
+                heapq.heappush(pq, (new_g + nh, nh, counter, nxt))
 
     return reconstruct(parent, None, expanded, False, t0)
 

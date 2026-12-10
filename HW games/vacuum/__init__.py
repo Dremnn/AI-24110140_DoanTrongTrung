@@ -1,4 +1,3 @@
-from .app import VacuumApp
-from .solver import bfs, dfs, dls, ucs
+from .solver import bfs, dfs, dls, ids, ucs, greedy_bfs, astar, heuristic
 
-__all__ = ["VacuumApp", "bfs", "dfs", "dls", "ucs"]
+__all__ = ["bfs", "dfs", "dls", "ids", "ucs", "greedy_bfs", "astar", "heuristic"]
