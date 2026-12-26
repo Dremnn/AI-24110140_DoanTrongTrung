@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { TILE_SIZE, createTextBadge } from "/models/props.js";
 
 const PRIORITY_COLORS = {
   3: 0xef4444,
@@ -109,11 +110,51 @@ export class EntitiesManager {
       grp.add(w);
     }
 
+    const sensorRadius = (robotData.sensor_radius || 3) * TILE_SIZE;
+    const sensorRing = new THREE.Mesh(
+      new THREE.RingGeometry(sensorRadius - 0.18, sensorRadius, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0x34d399,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+      })
+    );
+    sensorRing.rotation.x = -Math.PI / 2;
+    sensorRing.position.y = 0.08;
+    sensorRing.visible = false;
+    grp.add(sensorRing);
+
+    const pulseRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.65, 0.88, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x10b981,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      })
+    );
+    pulseRing.rotation.x = -Math.PI / 2;
+    pulseRing.position.y = 0.09;
+    pulseRing.visible = false;
+    grp.add(pulseRing);
+
     const startWorld = this.city.gridToWorld(robotData.start[0], robotData.start[1], 0.06);
     grp.position.copy(startWorld);
     this.group.add(grp);
 
-    return { group: grp, cargoFill: fill, beaconMesh: beacon, yaw: 0, data: robotData };
+    return {
+      group: grp,
+      cargoFill: fill,
+      beaconMesh: beacon,
+      sensorRing,
+      pulseRing,
+      pulseTime: 0,
+      yaw: 0,
+      data: robotData,
+    };
   }
 
   _createTrashBins(trashPoints) {
@@ -152,12 +193,21 @@ export class EntitiesManager {
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = 0.08;
 
-      grp.add(bin, lid, halo, ring);
+      const badgeBg =
+        tp.priority === 3
+          ? "rgba(185,28,28,0.9)"
+          : tp.priority === 2
+            ? "rgba(180,83,9,0.9)"
+            : "rgba(4,120,87,0.9)";
+      const badge = createTextBadge(tp.id, badgeBg, "#f8fafc", [1.05, 0.36]);
+      badge.position.y = 1.62;
+
+      grp.add(bin, lid, halo, ring, badge);
       const pos = this.city.gridToWorld(tp.pos[0], tp.pos[1], 0);
       grp.position.copy(pos);
       this.group.add(grp);
 
-      this.trashMeshes.set(tp.id, { group: grp, bin, halo, ring, baseColor: color });
+      this.trashMeshes.set(tp.id, { group: grp, bin, halo, ring, badge, baseColor: color });
       pickables.push(grp);
     }
     this.city.setTrashPickMeshes(pickables);
@@ -293,11 +343,35 @@ export class EntitiesManager {
     }
   }
 
+  setSensorRingVisible(visible) {
+    for (const entry of this.robots.values()) {
+      if (entry.sensorRing) {
+        entry.sensorRing.visible = Boolean(visible) && entry.group.visible;
+      }
+    }
+  }
+
+  triggerRobotPulse(id, hexColor = "#10b981") {
+    const entry = this.robots.get(id || this.primaryRobotId);
+    if (!entry || !entry.pulseRing) return;
+    entry.pulseRing.material.color.set(hexColor);
+    entry.pulseRing.material.opacity = 0.9;
+    entry.pulseRing.scale.setScalar(1);
+    entry.pulseRing.visible = true;
+    entry.pulseTime = 0.65;
+  }
+
+  getPrimaryRobotWorldPos() {
+    const entry = this.robots.get(this.primaryRobotId);
+    return entry ? entry.group.position.clone() : null;
+  }
+
   setCollectedIds(collectedIds) {
     const collected = new Set(collectedIds || []);
     for (const [id, entry] of this.trashMeshes.entries()) {
       const isDone = collected.has(id);
       entry.halo.visible = !isDone;
+      if (entry.badge) entry.badge.visible = !isDone;
       entry.bin.scale.setScalar(isDone ? 0.55 : 1.0);
       entry.bin.material.color.setHex(isDone ? 0x334155 : entry.baseColor);
       entry.ring.material.opacity = isDone ? 0.15 : 0.72;
@@ -311,11 +385,20 @@ export class EntitiesManager {
     }
   }
 
-  update(elapsed) {
+  update(elapsed, dt = 0.016) {
     for (const entry of this.trashMeshes.values()) {
       if (entry.halo.visible) {
         entry.halo.position.y = 1.18 + Math.sin(elapsed * 3.2) * 0.12;
         entry.halo.rotation.y = elapsed * 1.8;
+      }
+    }
+    for (const entry of this.robots.values()) {
+      if (entry.pulseTime > 0 && entry.pulseRing) {
+        entry.pulseTime = Math.max(0, entry.pulseTime - dt);
+        const progress = 1 - entry.pulseTime / 0.65;
+        entry.pulseRing.scale.setScalar(1 + progress * 2.4);
+        entry.pulseRing.material.opacity = Math.max(0, (1 - progress) * 0.85);
+        if (entry.pulseTime === 0) entry.pulseRing.visible = false;
       }
     }
   }

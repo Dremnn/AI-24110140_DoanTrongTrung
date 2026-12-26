@@ -1,0 +1,7 @@
+﻿algorithm,found,steps,total_cost,battery_used,nodes_expanded,time_ms,replan_count,collisions
+BFS,True,14,29.0,21.5,56,0.62,0,0
+UCS,True,16,17.0,16.5,66,0.277,0,0
+Greedy,True,16,17.0,16.5,17,0.148,0,0
+AStar,True,16,17.0,16.5,29,0.403,0,0
+OnlineReplan,True,14,29.0,21.5,60,0.47,1,0
+AlphaBeta,True,16,17.0,16.5,29,0.893,0,0

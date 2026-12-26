@@ -11,16 +11,18 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Optional
 
-from algorithms.adversarial import run_adversarial_episode
+from algorithms.adversarial import alpha_beta_search, run_adversarial_episode
 from algorithms.complex_env import online_replan
 from algorithms.csp import backtracking_csp
 from algorithms.informed import astar, greedy_bfs
 from algorithms.local_search import hill_climbing, simulated_annealing
 from algorithms.uninformed import bfs, ucs
 from core.entities import Robot, TrashPoint
-from core.grid_map import DIRECTIONS, GridMap
+from core.grid_map import ACTION_DELTA, DIRECTIONS, GridMap
 from core.structures import SearchResult
-from core.trash_problems import MultiRobotCSP, TrashPathProblem, TrashRouteProblem
+from core.trash_problems import AvoidanceGame, MultiRobotCSP, TrashPathProblem, TrashRouteProblem
+
+DELTA_TO_ACTION = {delta: name for name, delta in ACTION_DELTA.items()}
 
 PATHFINDING_SOLVERS = {
     "BFS": bfs,
@@ -49,9 +51,22 @@ CANONICAL_NAMES: dict[str, str] = {
     "ONLINE_REPLAN": "OnlineReplan",
     "ALPHABETA": "AlphaBeta",
     "ALPHA_BETA": "AlphaBeta",
+    "AUTOPIPELINE": "AutoPipeline",
+    "AUTO_PIPELINE": "AutoPipeline",
+    "AUTO": "AutoPipeline",
+    "FULLPIPELINE": "AutoPipeline",
 }
 
 ALGORITHM_CATALOG: list[dict[str, Any]] = [
+    {
+        "id": "AutoPipeline",
+        "name": "Auto (Tích hợp 4 tầng)",
+        "group": "Integrated Pipeline",
+        "implemented": True,
+        "mode": "mission",
+        "color": "#10b981",
+        "tip": "Kết hợp CSP + Simulated Annealing + Online A* + Alpha-Beta cùng lúc",
+    },
     {
         "id": "BFS",
         "name": "BFS (Breadth-First Search)",
@@ -374,11 +389,13 @@ def _simulate_single_robot_mission(
     algo_key: str,
     blocked: set[tuple[int, int]],
     fixed_order: Optional[list[str]] = None,
+    initial_battery: Optional[float] = None,
+    initial_load: Optional[float] = None,
 ) -> dict[str, Any]:
     """Thực thi trọn vẹn nhiệm vụ thu gom cho 1 robot theo thứ tự cố định hoặc chọn tham lam."""
     cur_pos = robot.start
-    load = 0.0
-    battery = float(robot.max_battery)
+    load = float(initial_load) if initial_load is not None else 0.0
+    battery = float(initial_battery) if initial_battery is not None else float(robot.max_battery)
     remaining: list[TrashPoint] = list(trash_subset)
     trash_by_id = {tp.id: tp for tp in remaining}
     order_queue: list[str] = list(fixed_order) if fixed_order is not None else []
@@ -1362,6 +1379,544 @@ def _run_adversarial_mission(
     }
 
 
+def _run_auto_pipeline_mission(
+    grid_map: GridMap,
+    blocked: set[tuple[int, int]],
+    max_ticks: int = 450,
+) -> dict[str, Any]:
+    """
+    Chế độ tích hợp 4 tầng hoàn chỉnh cho đề tài T6:
+    1. CSP (Backtracking + MRV + Forward Checking): chia điểm rác cho các robot.
+    2. Local Search (Simulated Annealing): tối ưu thứ tự thu gom cho từng robot.
+    3. Complex Environment (Online A* + Fog of War): cảm biến dùng chung & tái lập lộ trình khi phát hiện vật cản ẩn.
+    4. Adversarial (Minimax + Alpha-Beta Pruning): né tránh phương tiện/người đi bộ động theo thời gian thực.
+    """
+    robots = list(grid_map.robots)
+    primary = robots[0]
+    trash_by_id = {tp.id: tp for tp in grid_map.trash_points}
+
+    # Layer 1: CSP assignment
+    csp = MultiRobotCSP(grid_map, extra_blocked=blocked)
+    csp_res = backtracking_csp(csp)
+    if not csp_res["solved"]:
+        return {
+            "algorithm": "AutoPipeline",
+            "robot": primary.to_dict(),
+            "robots": [r.to_dict() for r in robots],
+            "completed": False,
+            "unreachable_ids": [tp.id for tp in grid_map.trash_points],
+            "message": "CSP không tìm được phương án phân công hợp lệ.",
+            "csp_info": csp_res,
+            "optimizations": {},
+            "multi_paths": [],
+            "fog_frames": [],
+            "revealed_obstacles": [],
+            "replan_count": 0,
+            "initial_agents": [],
+            "agent_frames": [],
+            "alpha_beta_calls": 0,
+            "pruned_branches": 0,
+            "collisions": 0,
+            "legs": [],
+            "timeline": [],
+            "summary": {
+                "completed": False,
+                "total_steps": 0,
+                "total_cost": 0.0,
+                "total_battery_used": 0.0,
+                "total_nodes_expanded": csp_res["nodes_visited"],
+                "total_time_ms": csp_res["time_ms"],
+                "dump_trips": 0,
+                "charge_trips": 0,
+                "trash_collected": 0,
+                "trash_total": len(grid_map.trash_points),
+            },
+        }
+
+    # Layer 2: Simulated Annealing per robot
+    optimizations: dict[str, Any] = {}
+    robot_states: dict[str, dict[str, Any]] = {}
+    total_nodes = int(csp_res["nodes_visited"])
+    total_time = float(csp_res["time_ms"])
+
+    for rb in robots:
+        assigned_ids = csp_res["robot_tasks"].get(rb.id, [])
+        subset = [trash_by_id[tid] for tid in assigned_ids if tid in trash_by_id]
+        if subset:
+            rp = TrashRouteProblem(grid_map, rb, trash_points=subset, extra_blocked=blocked)
+            opt = simulated_annealing(rp, max_iterations=500, seed=42)
+            optimizations[rb.id] = opt
+            order = list(opt["best_order"])
+            total_time += float(opt["time_ms"])
+        else:
+            order = []
+
+        robot_states[rb.id] = {
+            "robot": rb,
+            "pos": rb.start,
+            "load": 0.0,
+            "battery": float(rb.max_battery),
+            "order": order,
+            "purpose": "idle",
+            "goal": None,
+            "target_id": None,
+            "path": [],
+            "visit_counts": {},
+            "done": False,
+            "dump_trips": 0,
+            "charge_trips": 0,
+            "cost": 0.0,
+            "bat_used": 0.0,
+            "steps": 0,
+            "traversed": [list(rb.start)],
+            "event": "",
+        }
+
+    # Shared Fog of War memory (Layer 3)
+    specials = set(grid_map.depots) | set(grid_map.chargers) | {tp.pos for tp in grid_map.trash_points}
+    specials.update(rb.start for rb in robots)
+    hidden_obs = {p for p in grid_map.hidden_obstacles if p not in specials and p not in blocked}
+    discovered: set[tuple[int, int]] = set()
+    known_blocked: set[tuple[int, int]] = set(blocked)
+    revealed_obstacles: list[list[int]] = []
+    replan_count = 0
+
+    # Moving agents (Layer 4)
+    sim_agents: list[dict[str, Any]] = [
+        {
+            "id": ag.id,
+            "kind": ag.kind,
+            "pos": ag.pos,
+            "patrol": list(ag.patrol) if ag.patrol else [ag.pos],
+            "idx": 0,
+        }
+        for ag in grid_map.dynamic_agents
+    ]
+    initial_agents = [{"id": a["id"], "kind": a["kind"], "pos": [a["pos"][0], a["pos"][1]]} for a in sim_agents]
+    agent_frames: list[list[Any]] = [[[a["id"], a["kind"], [a["pos"][0], a["pos"][1]]] for a in sim_agents]]
+
+    alpha_beta_calls = 0
+    pruned_branches = 0
+    collisions = 0
+    collected_ids: set[str] = set()
+    fog_frames: list[dict[str, Any]] = []
+    timeline: list[dict[str, Any]] = []
+
+    def sense_all() -> tuple[list[list[int]], list[list[int]]]:
+        new_cells: list[list[int]] = []
+        new_obs: list[list[int]] = []
+        for st in robot_states.values():
+            pr, pc = st["pos"]
+            rad = st["robot"].sensor_radius
+            for rr in range(max(0, pr - rad), min(grid_map.rows, pr + rad + 1)):
+                for cc in range(max(0, pc - rad), min(grid_map.cols, pc + rad + 1)):
+                    cell = (rr, cc)
+                    if cell not in discovered:
+                        discovered.add(cell)
+                        new_cells.append([rr, cc])
+                    if cell in hidden_obs and cell not in known_blocked:
+                        known_blocked.add(cell)
+                        new_obs.append([rr, cc])
+                        revealed_obstacles.append([rr, cc])
+        return new_cells, new_obs
+
+    def plan_path(src: tuple[int, int], goals: Iterable[tuple[int, int]], extra: Optional[set[tuple[int, int]]] = None) -> list[tuple[int, int]]:
+        nonlocal total_nodes, total_time
+        obs = extra if extra is not None else known_blocked
+        res = _solve_to(grid_map, astar, "AutoPipeline", src, goals, obs)
+        total_nodes += res.nodes_expanded
+        total_time += res.time_ms
+        return list(res.path) if res.found else []
+
+    def choose_next_goal(st: dict[str, Any]) -> None:
+        rb: Robot = st["robot"]
+        if not st["order"]:
+            if grid_map.depots and (st["load"] > 0 or st["pos"] not in grid_map.depots):
+                path = plan_path(st["pos"], grid_map.depots)
+                if path:
+                    st["purpose"] = "return"
+                    st["target_id"] = "DEPOT"
+                    st["goal"] = path[-1]
+                    st["path"] = path
+                    st["visit_counts"] = {st["pos"]: 1}
+                    return
+            st["done"] = True
+            st["purpose"] = "done"
+            st["goal"] = None
+            st["path"] = []
+            return
+
+        next_tp = trash_by_id[st["order"][0]]
+        if st["load"] + next_tp.weight > rb.max_capacity and grid_map.depots:
+            path = plan_path(st["pos"], grid_map.depots)
+            if path:
+                st["purpose"] = "dump"
+                st["target_id"] = "DEPOT"
+                st["goal"] = path[-1]
+                st["path"] = path
+                st["visit_counts"] = {st["pos"]: 1}
+                return
+
+        leg_res = _solve_to(grid_map, astar, "AutoPipeline", st["pos"], {next_tp.pos}, known_blocked)
+        total_nodes_add = leg_res.nodes_expanded
+        if leg_res.found and grid_map.chargers and st["pos"] not in grid_map.chargers:
+            after = _solve_to(grid_map, astar, "AutoPipeline", next_tp.pos, grid_map.chargers, known_blocked)
+            needed = leg_res.battery_used + (after.battery_used if after.found else 0.0) + 4.0
+            if needed > rb.max_battery:
+                needed = min(rb.max_battery, leg_res.battery_used + 2.0)
+            if st["battery"] < needed:
+                c_path = plan_path(st["pos"], grid_map.chargers)
+                if c_path and st["battery"] >= grid_map.path_battery_cost(c_path):
+                    st["purpose"] = "charge"
+                    st["target_id"] = "CHARGER"
+                    st["goal"] = c_path[-1]
+                    st["path"] = c_path
+                    st["visit_counts"] = {st["pos"]: 1}
+                    return
+
+        if leg_res.found:
+            st["purpose"] = "collect"
+            st["target_id"] = next_tp.id
+            st["goal"] = next_tp.pos
+            st["path"] = list(leg_res.path)
+            st["visit_counts"] = {st["pos"]: 1}
+        else:
+            st["done"] = True
+            st["purpose"] = "blocked"
+            st["goal"] = None
+            st["path"] = []
+        nonlocal total_nodes
+        total_nodes += total_nodes_add
+
+    def handle_arrival(st: dict[str, Any]) -> None:
+        rb: Robot = st["robot"]
+        if st["purpose"] == "collect" and st["target_id"] in trash_by_id:
+            tp = trash_by_id[st["target_id"]]
+            st["load"] += tp.weight
+            collected_ids.add(tp.id)
+            if st["order"] and st["order"][0] == tp.id:
+                st["order"].pop(0)
+            st["event"] = f"{rb.name} thu gom {tp.id} ({tp.weight:.0f} kg)"
+        elif st["purpose"] in ("dump", "return"):
+            amt = round(st["load"], 1)
+            if st["load"] > 0:
+                st["dump_trips"] += 1
+            st["load"] = 0.0
+            st["event"] = f"{rb.name} đổ {amt} kg tại Depot" if amt > 0 else f"{rb.name} về Depot"
+        elif st["purpose"] == "charge":
+            st["battery"] = float(rb.max_battery)
+            st["charge_trips"] += 1
+            st["event"] = f"{rb.name} sạc đầy pin (100%)"
+        st["goal"] = None
+        st["path"] = []
+
+    init_cells, init_obs = sense_all()
+    fog_frames.append({"step": 0, "revealed": init_cells, "obstacles": init_obs, "replanned": False})
+
+    for st in robot_states.values():
+        choose_next_goal(st)
+
+    def snapshot_tick(tick: int) -> dict[str, Any]:
+        robots_snap: dict[str, Any] = {}
+        agg_cost = 0.0
+        agg_bat = 0.0
+        for rid, st in robot_states.items():
+            rb: Robot = st["robot"]
+            agg_cost += st["cost"]
+            agg_bat += st["bat_used"]
+            robots_snap[rid] = {
+                "pos": [st["pos"][0], st["pos"][1]],
+                "battery": round(st["battery"], 2),
+                "max_battery": rb.max_battery,
+                "load": round(st["load"], 2),
+                "max_capacity": rb.max_capacity,
+                "event": st["event"],
+                "purpose": st["purpose"],
+            }
+        p = robots_snap[primary.id]
+        ev_list = [v["event"] for v in robots_snap.values() if v["event"]]
+        return {
+            "step": tick,
+            "pos": p["pos"],
+            "action": "AUTO",
+            "event": " | ".join(ev_list) if tick > 0 else f"Auto 4 tầng khởi chạy ({len(robots)} robot)",
+            "purpose": p["purpose"],
+            "battery": p["battery"],
+            "max_battery": primary.max_battery,
+            "load": p["load"],
+            "max_capacity": primary.max_capacity,
+            "collected_ids": sorted(collected_ids),
+            "cumulative_cost": round(agg_cost, 2),
+            "cumulative_battery": round(agg_bat, 2),
+            "robots": robots_snap,
+        }
+
+    timeline.append(snapshot_tick(0))
+
+    for tick in range(1, max_ticks + 1):
+        if all(st["done"] for st in robot_states.values()):
+            break
+
+        for st in robot_states.values():
+            st["event"] = ""
+
+        # Compute intended next step for each active robot
+        intended: dict[str, tuple[tuple[int, int], str]] = {}
+        for rid, st in robot_states.items():
+            if st["done"]:
+                intended[rid] = (st["pos"], "WAIT")
+                continue
+            if st["goal"] is None:
+                choose_next_goal(st)
+                if st["done"]:
+                    intended[rid] = (st["pos"], "WAIT")
+                    continue
+
+            cur = st["pos"]
+            goal_pos = st["goal"]
+            if cur == goal_pos:
+                handle_arrival(st)
+                choose_next_goal(st)
+                intended[rid] = (cur, "WAIT")
+                continue
+
+            if len(st["path"]) < 2 or st["path"][0] != cur or any(p in known_blocked for p in st["path"][1:]):
+                new_p = plan_path(cur, {goal_pos})
+                if len(new_p) >= 2:
+                    st["path"] = new_p
+                    replan_count += 1
+                else:
+                    st["done"] = True
+                    st["purpose"] = "blocked"
+                    intended[rid] = (cur, "WAIT")
+                    continue
+
+            min_ag_dist = min(
+                (abs(cur[0] - a["pos"][0]) + abs(cur[1] - a["pos"][1]) for a in sim_agents),
+                default=99,
+            )
+
+            if min_ag_dist <= 3 and sim_agents:
+                if st["visit_counts"].get(cur, 0) >= 4:
+                    detour_obs = known_blocked | {a["pos"] for a in sim_agents if a["pos"] != goal_pos}
+                    detour = plan_path(cur, {goal_pos}, extra=detour_obs)
+                    if len(detour) >= 2:
+                        st["path"] = detour
+                        nxt = detour[1]
+                        act = DELTA_TO_ACTION.get((nxt[0] - cur[0], nxt[1] - cur[1]), "WAIT")
+                    else:
+                        nxt, act = cur, "WAIT"
+                else:
+                    game = AvoidanceGame(grid_map, goal_pos, extra_blocked=known_blocked)
+                    ab = alpha_beta_search(
+                        game,
+                        (cur, tuple(a["pos"] for a in sim_agents)),
+                        max_depth=3,
+                        visit_counts=st["visit_counts"],
+                    )
+                    alpha_beta_calls += 1
+                    pruned_branches += ab["pruned_branches"]
+                    total_nodes += ab["nodes_evaluated"]
+                    act = ab["action"]
+                    if act == "WAIT":
+                        nxt = cur
+                    else:
+                        dr, dc = ACTION_DELTA[act]
+                        nxt = (cur[0] + dr, cur[1] + dc)
+                    st["path"] = []
+            else:
+                nxt = st["path"][1]
+                act = DELTA_TO_ACTION.get((nxt[0] - cur[0], nxt[1] - cur[1]), "WAIT")
+
+            intended[rid] = (nxt, act)
+
+        # Advance dynamic agents
+        old_agent_pos = {a["pos"] for a in sim_agents}
+        for ag in sim_agents:
+            patrol = ag["patrol"]
+            if len(patrol) <= 1:
+                continue
+            if ag["kind"] == "pedestrian" and tick % 2 != 0:
+                continue
+            nxt_idx = (ag["idx"] + 1) % len(patrol)
+            cand = tuple(patrol[nxt_idx])
+            if grid_map.is_walkable(cand[0], cand[1], extra_blocked=known_blocked):
+                ag["idx"] = nxt_idx
+                ag["pos"] = cand
+        new_agent_pos = {a["pos"] for a in sim_agents}
+
+        # Apply robot moves with anti-collision yield/sidestep
+        for rid, st in robot_states.items():
+            if st["done"]:
+                continue
+            cur = st["pos"]
+            nxt, act = intended[rid]
+
+            if nxt in new_agent_pos or (nxt in old_agent_pos and cur in new_agent_pos):
+                if cur not in new_agent_pos and cur not in old_agent_pos:
+                    nxt, act = cur, "WAIT"
+                else:
+                    evaded = False
+                    cands: list[tuple[int, int, str, tuple[int, int]]] = []
+                    for d_name, dr, dc in DIRECTIONS:
+                        cp = (cur[0] + dr, cur[1] + dc)
+                        if (
+                            grid_map.is_walkable(cp[0], cp[1], extra_blocked=known_blocked)
+                            and cp not in new_agent_pos
+                            and not (cp in old_agent_pos and cur in new_agent_pos)
+                        ):
+                            g = st["goal"]
+                            dist_g = abs(cp[0] - g[0]) + abs(cp[1] - g[1]) if g else 0
+                            cands.append((st["visit_counts"].get(cp, 0), dist_g, d_name, cp))
+                    if cands:
+                        cands.sort(key=lambda item: (item[0], item[1]))
+                        _, _, act, nxt = cands[0]
+                        evaded = True
+                    if not evaded:
+                        collisions += 1
+
+            if nxt != cur:
+                m_cost = grid_map.move_cost(nxt[0], nxt[1])
+                b_cost = grid_map.battery_cost(nxt[0], nxt[1])
+                st["battery"] = max(0.0, st["battery"] - b_cost)
+                st["cost"] += m_cost
+                st["bat_used"] += b_cost
+                st["steps"] += 1
+                if st["path"] and len(st["path"]) >= 2 and st["path"][1] == nxt:
+                    st["path"] = st["path"][1:]
+                else:
+                    st["path"] = []
+            else:
+                st["cost"] += 0.3
+                st["bat_used"] += 0.1
+                st["battery"] = max(0.0, st["battery"] - 0.1)
+
+            st["pos"] = nxt
+            st["traversed"].append([nxt[0], nxt[1]])
+            st["visit_counts"][nxt] = st["visit_counts"].get(nxt, 0) + 1
+
+            if st["goal"] is not None and st["pos"] == st["goal"]:
+                handle_arrival(st)
+                choose_next_goal(st)
+
+        # Shared Fog of War sensing after movement
+        new_cells, new_obs = sense_all()
+        replanned_tick = False
+        if new_obs:
+            for st in robot_states.values():
+                if not st["done"] and st["goal"] and any(p in known_blocked for p in st["path"][1:]):
+                    st["path"] = plan_path(st["pos"], {st["goal"]})
+                    replan_count += 1
+                    replanned_tick = True
+
+        fog_frames.append(
+            {"step": tick, "revealed": new_cells, "obstacles": new_obs, "replanned": replanned_tick}
+        )
+        agent_frames.append([[a["id"], a["kind"], [a["pos"][0], a["pos"][1]]] for a in sim_agents])
+        timeline.append(snapshot_tick(tick))
+
+    completed = len(collected_ids) == len(grid_map.trash_points) and all(
+        st["done"] and st["purpose"] != "blocked" for st in robot_states.values()
+    )
+    multi_paths = [
+        {"robot_id": rid, "color": st["robot"].color, "path": st["traversed"]}
+        for rid, st in robot_states.items()
+    ]
+    total_steps = sum(st["steps"] for st in robot_states.values())
+    total_cost = sum(st["cost"] for st in robot_states.values())
+    total_bat = sum(st["bat_used"] for st in robot_states.values())
+    dump_trips = sum(st["dump_trips"] for st in robot_states.values())
+    charge_trips = sum(st["charge_trips"] for st in robot_states.values())
+
+    return {
+        "algorithm": "AutoPipeline",
+        "robot": primary.to_dict(),
+        "robots": [r.to_dict() for r in robots],
+        "completed": completed,
+        "unreachable_ids": [tp.id for tp in grid_map.trash_points if tp.id not in collected_ids],
+        "message": (
+            f"Auto 4 tầng hoàn tất: {len(collected_ids)}/{len(grid_map.trash_points)} điểm, "
+            f"{replan_count} replan, {collisions} va chạm."
+        ),
+        "csp_info": csp_res,
+        "optimizations": optimizations,
+        "multi_paths": multi_paths,
+        "fog_frames": fog_frames,
+        "revealed_obstacles": revealed_obstacles,
+        "replan_count": replan_count,
+        "initial_agents": initial_agents,
+        "agent_frames": agent_frames,
+        "alpha_beta_calls": alpha_beta_calls,
+        "pruned_branches": pruned_branches,
+        "collisions": collisions,
+        "legs": [],
+        "timeline": timeline,
+        "summary": {
+            "completed": completed,
+            "total_steps": total_steps,
+            "total_cost": round(total_cost, 2),
+            "total_battery_used": round(total_bat, 2),
+            "total_nodes_expanded": total_nodes,
+            "total_time_ms": round(total_time, 4),
+            "dump_trips": dump_trips,
+            "charge_trips": charge_trips,
+            "trash_collected": len(collected_ids),
+            "trash_total": len(grid_map.trash_points),
+        },
+    }
+
+
+def replan_from_state(
+    grid_map: GridMap,
+    algo_name: str = "AStar",
+    mode: str = "single",
+    current_pos: Optional[Iterable[int]] = None,
+    battery: Optional[float] = None,
+    load: Optional[float] = None,
+    remaining_trash_ids: Optional[Iterable[str]] = None,
+    target_id: Optional[str] = None,
+    extra_blocked: Optional[Iterable[Iterable[int]]] = None,
+) -> dict[str, Any]:
+    """Tái lập lộ trình trực tiếp từ vị trí hiện tại khi người dùng đặt/xóa rào chắn giữa chừng."""
+    algo_id = _resolve_algorithm_id(algo_name)
+    blocked = _parse_blocked(extra_blocked)
+    base_rb = grid_map.robots[0]
+    cur = (int(current_pos[0]), int(current_pos[1])) if current_pos is not None else base_rb.start  # type: ignore[index]
+
+    mode_key = str(mode or "single").strip().lower()
+    if mode_key == "single":
+        return run_single_target(
+            grid_map=grid_map,
+            algo_name=algo_id,
+            start=cur,
+            target_id=target_id,
+            extra_blocked=blocked,
+        )
+
+    rem_ids = set(remaining_trash_ids) if remaining_trash_ids is not None else {tp.id for tp in grid_map.trash_points}
+    trash_subset = [tp for tp in grid_map.trash_points if tp.id in rem_ids]
+    temp_rb = Robot(
+        id=base_rb.id,
+        name=base_rb.name,
+        start=cur,
+        max_capacity=base_rb.max_capacity,
+        max_battery=base_rb.max_battery,
+        sensor_radius=base_rb.sensor_radius,
+        color=base_rb.color,
+    )
+    solver_fn = PATHFINDING_SOLVERS.get(algo_id, astar)
+    return _simulate_single_robot_mission(
+        grid_map=grid_map,
+        robot=temp_rb,
+        trash_subset=trash_subset,
+        solver_fn=solver_fn,
+        algo_key=algo_id,
+        blocked=blocked,
+        initial_battery=float(battery) if battery is not None else float(base_rb.max_battery),
+        initial_load=float(load) if load is not None else 0.0,
+    )
+
+
 def run_full_mission(
     grid_map: GridMap,
     algo_name: str = "BFS",
@@ -1414,6 +1969,9 @@ def run_full_mission(
 
     if algo_id == "AlphaBeta":
         return _run_adversarial_mission(grid_map, robot, blocked)
+
+    if algo_id == "AutoPipeline":
+        return _run_auto_pipeline_mission(grid_map, blocked)
 
     raise ValueError(f"Thuật toán chưa được hỗ trợ: {algo_id}")
 

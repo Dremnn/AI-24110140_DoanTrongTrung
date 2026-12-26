@@ -2,7 +2,10 @@ import { CityScene3D } from "/scene_city.js";
 import { EntitiesManager } from "/scene_entities.js";
 import { SearchOverlay } from "/scene_overlay.js";
 
+const FIXED_MAP_ID = "residential_city";
+
 const ALGO_COLORS = {
+  AutoPipeline: "#10b981",
   BFS: "#38bdf8",
   UCS: "#facc15",
   Greedy: "#2dd4bf",
@@ -14,17 +17,22 @@ const ALGO_COLORS = {
   AlphaBeta: "#f87171",
 };
 
-const MISSION_ONLY_ALGOS = new Set(["HillClimbing", "SimulatedAnnealing", "BacktrackingCSP"]);
+const MISSION_ONLY_ALGOS = new Set([
+  "AutoPipeline",
+  "HillClimbing",
+  "SimulatedAnnealing",
+  "BacktrackingCSP",
+]);
 
 const $ = (id) => document.getElementById(id);
 
 class TrashRobotApp {
   constructor() {
-    this.mapId = "neighborhood_small";
+    this.mapId = FIXED_MAP_ID;
     this.mapData = null;
-    this.mode = "single"; // "single" | "mission"
-    this.algo = "BFS";
-    this.selectedTrashId = null;
+    this.mode = "mission"; // "single" | "mission"
+    this.algo = "AutoPipeline";
+    this.selectedTrashId = "T2";
 
     this.roadblockEditMode = false;
     this.roadblockRotation = 0;
@@ -33,9 +41,11 @@ class TrashRobotApp {
 
     this.showExpanded = true;
     this.speed = 4;
+    this.followCam = false;
 
     this.playState = "idle"; // "idle" | "searching" | "moving" | "done"
     this.paused = false;
+    this.replanning = false;
 
     this.singleResult = null;
     this.missionResult = null;
@@ -45,6 +55,7 @@ class TrashRobotApp {
     this.searchAccum = 0;
     this.loggedSteps = new Set();
     this.appliedFogStep = -1;
+    this.pulsedKeys = new Set();
 
     this.city = new CityScene3D($("viewport-3d"), {
       onTileClick: (r, c) => this._handleTileClick(r, c),
@@ -54,8 +65,11 @@ class TrashRobotApp {
     this.overlay = new SearchOverlay(this.city);
 
     this.city.onTick((dt, elapsed) => {
-      this.entities.update(elapsed);
+      this.entities.update(elapsed, dt);
       this._tickAnimation(dt);
+      if (this.followCam) {
+        this.city.setFollowTarget(this.entities.getPrimaryRobotWorldPos());
+      }
     });
 
     this._bindUI();
@@ -63,8 +77,9 @@ class TrashRobotApp {
   }
 
   async _init() {
-    await Promise.all([this._loadAlgorithmCatalog(), this._loadMapList()]);
-    await this._loadMap(this.mapId);
+    await this._loadAlgorithmCatalog();
+    await this._loadMap(FIXED_MAP_ID);
+    this._selectAlgorithm("AutoPipeline", "Auto 4 tầng", ALGO_COLORS.AutoPipeline);
   }
 
   async _loadAlgorithmCatalog() {
@@ -81,7 +96,12 @@ class TrashRobotApp {
       btn.disabled = !item.implemented;
       if (item.id === this.algo) btn.classList.add("active");
 
-      const shortName = item.id === "BFS" || item.id === "UCS" ? item.id : item.name.split(" (")[0];
+      const shortName =
+        item.id === "AutoPipeline"
+          ? "Auto 4 tầng"
+          : item.id === "BFS" || item.id === "UCS"
+            ? item.id
+            : item.name.split(" (")[0];
       const modeTag = item.mode === "mission" ? `<span class="dd-tag">Map</span>` : "";
       btn.innerHTML = `
         <span class="dd-left">
@@ -141,23 +161,6 @@ class TrashRobotApp {
     $("algo-dropdown-btn").setAttribute("aria-expanded", "false");
   }
 
-  async _loadMapList() {
-    const res = await fetch("/api/maps");
-    const data = await res.json();
-    const sel = $("map-select");
-    sel.innerHTML = "";
-    for (const m of data.maps || []) {
-      const opt = document.createElement("option");
-      opt.value = m.id;
-      opt.textContent = m.name;
-      sel.appendChild(opt);
-    }
-    if (data.maps?.length) {
-      this.mapId = data.maps[0].id;
-      sel.value = this.mapId;
-    }
-  }
-
   async _loadMap(mapId) {
     this._stopAndReset(false);
     const res = await fetch(`/api/maps/${encodeURIComponent(mapId)}`);
@@ -172,10 +175,10 @@ class TrashRobotApp {
     });
 
     this._populateTrashSelect();
-
     this.city.loadMap(this.mapData);
     this.entities.buildFromMap(this.mapData);
     this.entities.highlightSelectedTrash(this.selectedTrashId);
+    this._buildMultiRobotHud();
     this._resetHudToInitial();
     this._clearCompareTable();
     this._setStatus("Sẵn sàng");
@@ -196,9 +199,33 @@ class TrashRobotApp {
     if (this.selectedTrashId) sel.value = this.selectedTrashId;
   }
 
-  _bindUI() {
-    $("map-select").addEventListener("change", (e) => this._loadMap(e.target.value));
+  _buildMultiRobotHud() {
+    const wrap = $("multi-robot-hud");
+    wrap.innerHTML = "";
+    for (const rb of this.mapData?.robots || []) {
+      const card = document.createElement("div");
+      card.className = "mini-rb-card";
+      card.innerHTML = `
+        <div class="mini-rb-head">
+          <i class="dot" style="background:${rb.color || "#38bdf8"}"></i>
+          <span>${rb.name}</span>
+        </div>
+        <div class="bar-row">
+          <span class="bar-ico">⚡</span>
+          <div class="bar-track"><div id="mr-bat-bar-${rb.id}" class="bar-fill fill-green" style="width:100%"></div></div>
+          <span id="mr-bat-txt-${rb.id}" class="bar-val">${rb.max_battery}/${rb.max_battery}</span>
+        </div>
+        <div class="bar-row">
+          <span class="bar-ico">🗑</span>
+          <div class="bar-track"><div id="mr-load-bar-${rb.id}" class="bar-fill fill-cyan" style="width:0%"></div></div>
+          <span id="mr-load-txt-${rb.id}" class="bar-val">0/${rb.max_capacity}</span>
+        </div>
+      `;
+      wrap.appendChild(card);
+    }
+  }
 
+  _bindUI() {
     for (const btn of document.querySelectorAll(".seg-btn")) {
       btn.addEventListener("click", () => {
         if (this._isRunning()) return;
@@ -248,6 +275,7 @@ class TrashRobotApp {
 
     $("btn-clear-roadblocks").addEventListener("click", () => {
       this.roadblocks = [];
+      this.discoveredRoadblocks = [];
       this.city.setRoadblocks([]);
       this._syncRoadblockCount();
       this._setStatus("Đã xóa rào chắn");
@@ -268,8 +296,27 @@ class TrashRobotApp {
       if (!this.showExpanded) this.overlay.showExpandedCount(0);
     });
 
-    $("btn-reset-cam").addEventListener("click", () => this.city.resetCamera());
-    $("btn-top-view").addEventListener("click", () => this.city.setTopView());
+    $("btn-follow-cam").addEventListener("click", () => {
+      this.followCam = !this.followCam;
+      $("btn-follow-cam").classList.toggle("active", this.followCam);
+      this.city.setFollowEnabled(this.followCam);
+      if (this.followCam) {
+        this.city.setFollowTarget(this.entities.getPrimaryRobotWorldPos());
+      }
+      this._setStatus(this.followCam ? "Camera bám theo Robot" : "Camera tự do");
+    });
+
+    $("btn-reset-cam").addEventListener("click", () => {
+      this.followCam = false;
+      $("btn-follow-cam").classList.remove("active");
+      this.city.resetCamera();
+    });
+
+    $("btn-top-view").addEventListener("click", () => {
+      this.followCam = false;
+      $("btn-follow-cam").classList.remove("active");
+      this.city.setTopView();
+    });
 
     $("btn-toggle-stats").addEventListener("click", () => {
       const pop = $("stats-popover");
@@ -302,15 +349,30 @@ class TrashRobotApp {
     this._setStatus(`Mục tiêu: ${trashId}`);
   }
 
-  _handleTileClick(r, c) {
-    if (!this.roadblockEditMode || this._isRunning() || !this.mapData) return;
+  _currentPrimaryPos() {
+    if (this.singleResult?.path?.length) {
+      return this.singleResult.path[Math.min(this.moveIdx, this.singleResult.path.length - 1)];
+    }
+    if (this.missionResult?.timeline?.length) {
+      return this.missionResult.timeline[Math.min(this.moveIdx, this.missionResult.timeline.length - 1)].pos;
+    }
+    return this.mapData?.robots?.[0]?.start || [1, 1];
+  }
 
-    const onRobot = (this.mapData.robots || []).some((rb) => rb.start[0] === r && rb.start[1] === c);
+  async _handleTileClick(r, c) {
+    if (!this.roadblockEditMode || !this.mapData) return;
+
+    const curPos = this._currentPrimaryPos();
+    if (this._isRunning() && curPos[0] === r && curPos[1] === c) {
+      this._setStatus("Không thể chặn ô Robot đang đứng");
+      return;
+    }
+    const onRobotStart = !this._isRunning() && (this.mapData.robots || []).some((rb) => rb.start[0] === r && rb.start[1] === c);
     const onTrash = (this.mapData.trash_points || []).some((t) => t.pos[0] === r && t.pos[1] === c);
     const onSpecial =
       (this.mapData.depots || []).some((d) => d[0] === r && d[1] === c) ||
       (this.mapData.chargers || []).some((ch) => ch[0] === r && ch[1] === c);
-    if (onRobot || onTrash || onSpecial) {
+    if (onRobotStart || onTrash || onSpecial) {
       this._setStatus("Ô này không thể đặt rào");
       return;
     }
@@ -321,9 +383,97 @@ class TrashRobotApp {
     } else {
       this.roadblocks.push({ r, c, rot: this.roadblockRotation });
     }
+    this.discoveredRoadblocks = [...this.roadblocks];
     this.city.setRoadblocks(this.roadblocks);
     this._syncRoadblockCount();
-    this._setStatus(`Rào [${r},${c}] (${this.roadblockRotation}°)`);
+
+    if (this._isRunning() && !this.replanning) {
+      await this._liveReplanAroundRoadblock(r, c);
+    } else {
+      this._setStatus(`Rào [${r},${c}] (${this.roadblockRotation}°)`);
+    }
+  }
+
+  async _liveReplanAroundRoadblock(r, c) {
+    this.replanning = true;
+    const wasPaused = this.paused;
+    this.paused = true;
+    this._setStatus(`🚧 Tái lập đường né [${r},${c}]...`);
+
+    try {
+      if (this.singleResult) {
+        const curPos = this.singleResult.path[Math.min(this.moveIdx, this.singleResult.path.length - 1)];
+        const res = await this._postJson("/api/sim/replan", {
+          map_id: this.mapId,
+          algo: this.algo,
+          mode: "single",
+          current_pos: curPos,
+          target_id: this.selectedTrashId,
+          extra_blocked: this._blockedCoords(),
+        });
+        if (!res.found) {
+          this._appendLog(`Đường tới ${this.selectedTrashId} bị chặn hoàn toàn!`, "warn");
+          this._setStatus("Đường bị chặn hoàn toàn");
+          this.playState = "done";
+          return;
+        }
+        this.singleResult = res;
+        this.moveIdx = 0;
+        this.moveProgress = 0;
+        this.overlay.setPath(res.path, ALGO_COLORS[res.algorithm] || "#38bdf8");
+        this._appendLog(`🚧 Né rào [${r},${c}] → ${res.steps} bước mới`, "charge");
+        this._setStatus(`Đã né rào [${r},${c}]`);
+      } else if (this.missionResult) {
+        // Multi-robot algorithms rerun cleanly with updated obstacles
+        if (this.missionResult.algorithm === "BacktrackingCSP" || this.missionResult.algorithm === "AutoPipeline") {
+          const res = await this._postJson("/api/solve/mission", {
+            map_id: this.mapId,
+            algo: this.missionResult.algorithm,
+            extra_blocked: this._blockedCoords(),
+          });
+          this._startMissionPlayback(res);
+          this._appendLog(`🚧 Cập nhật rào [${r},${c}] → Tính lại đa robot`, "charge");
+        } else {
+          const tl = this.missionResult.timeline || [];
+          const curFrame = tl[Math.min(this.moveIdx, tl.length - 1)];
+          const alreadyDone = new Set(curFrame?.collected_ids || []);
+          const remainingIds = (this.mapData.trash_points || [])
+            .map((t) => t.id)
+            .filter((id) => !alreadyDone.has(id));
+          const res = await this._postJson("/api/sim/replan", {
+            map_id: this.mapId,
+            algo: this.algo,
+            mode: "mission",
+            current_pos: curFrame.pos,
+            battery: curFrame.battery,
+            load: curFrame.load,
+            remaining_trash_ids: remainingIds,
+            extra_blocked: this._blockedCoords(),
+          });
+          // Merge already-collected IDs into continued timeline frames
+          for (const f of res.timeline || []) {
+            f.collected_ids = Array.from(new Set([...alreadyDone, ...(f.collected_ids || [])]));
+          }
+          this.missionResult = res;
+          this.moveIdx = 0;
+          this.moveProgress = 0;
+          const combinedPath = [];
+          for (const leg of res.legs || []) {
+            for (let i = 0; i < (leg.path || []).length; i++) {
+              if (combinedPath.length === 0 || i > 0) combinedPath.push(leg.path[i]);
+            }
+          }
+          this.overlay.setPath(combinedPath, ALGO_COLORS[res.algorithm] || "#38bdf8");
+          this._appendLog(`🚧 Né rào [${r},${c}] → Lộ trình mới`, "charge");
+          this._setStatus(`Đã né rào [${r},${c}]`);
+        }
+      }
+    } catch (err) {
+      this._setStatus(`Lỗi replan: ${err.message}`);
+    } finally {
+      this.paused = wasPaused;
+      this.replanning = false;
+    }
   }
 
   _blockedCoords() {
@@ -348,6 +498,7 @@ class TrashRobotApp {
   _stopAndReset(resetVisuals = true) {
     this.playState = "idle";
     this.paused = false;
+    this.replanning = false;
     this.singleResult = null;
     this.missionResult = null;
     this.searchFrameIdx = 0;
@@ -355,6 +506,7 @@ class TrashRobotApp {
     this.moveProgress = 0;
     this.searchAccum = 0;
     this.loggedSteps.clear();
+    this.pulsedKeys.clear();
     this.appliedFogStep = -1;
 
     $("btn-pause").disabled = true;
@@ -365,6 +517,7 @@ class TrashRobotApp {
       this.overlay.clear();
       this.city.setRoadblocks(this.roadblocks);
       this.discoveredRoadblocks = [...this.roadblocks];
+      this.entities.setSensorRingVisible(false);
       this.entities.setMultiRobotMode(false);
       this.entities.resetRobotsToStart();
       this.entities.resetDynamicAgents();
@@ -379,6 +532,8 @@ class TrashRobotApp {
     const totalTrash = this.mapData?.trash_points?.length || 0;
     if (!rb) return;
     $("hud-robot-name").textContent = rb.name;
+    $("single-robot-bars").classList.remove("hidden");
+    $("multi-robot-hud").classList.add("hidden");
     this._setMeters(rb.max_battery, rb.max_battery, 0, rb.max_capacity);
     $("hud-collected").textContent = `0/${totalTrash}`;
     $("hud-steps").textContent = "0";
@@ -450,6 +605,7 @@ class TrashRobotApp {
 
     if (res.algorithm === "OnlineReplan") {
       this.overlay.initFog(this.mapData.grid, []);
+      this.entities.setSensorRingVisible(true);
       this.discoveredRoadblocks = [...this.roadblocks];
       this.appliedFogStep = -1;
       this._applyFogFrame(res.fog_frames, 0);
@@ -474,11 +630,14 @@ class TrashRobotApp {
     $("hud-trips").textContent = `${sm.dump_trips}/${sm.charge_trips}`;
 
     const color = ALGO_COLORS[res.algorithm] || "#38bdf8";
+    const isMulti = (res.algorithm === "BacktrackingCSP" || res.algorithm === "AutoPipeline") && res.multi_paths;
 
-    if (res.algorithm === "BacktrackingCSP" && res.multi_paths) {
+    if (isMulti) {
       this.entities.setMultiRobotMode(true);
       this.overlay.setMultiPaths(res.multi_paths);
       $("hud-robot-name").textContent = `${(res.robots || []).length} Robots`;
+      $("single-robot-bars").classList.add("hidden");
+      $("multi-robot-hud").classList.remove("hidden");
     } else {
       const allExpanded = [];
       const combinedPath = [];
@@ -495,19 +654,18 @@ class TrashRobotApp {
       }
     }
 
-    if (res.algorithm === "OnlineReplan") {
+    if (res.algorithm === "OnlineReplan" || res.algorithm === "AutoPipeline") {
       this.overlay.initFog(this.mapData.grid, []);
+      this.entities.setSensorRingVisible(true);
       this.discoveredRoadblocks = [...this.roadblocks];
       this.appliedFogStep = -1;
       this._applyFogFrame(res.fog_frames, 0);
     }
-    if (res.algorithm === "AlphaBeta" && res.initial_agents) {
+    if ((res.algorithm === "AlphaBeta" || res.algorithm === "AutoPipeline") && res.initial_agents) {
       this.entities.setDynamicAgents(res.initial_agents);
     }
     if (res.optimization) {
-      this._appendLog(
-        `${res.algorithm}: tối ưu ${res.optimization.initial_cost} → ${res.optimization.best_cost}`
-      );
+      this._appendLog(`${res.algorithm}: tối ưu ${res.optimization.initial_cost} → ${res.optimization.best_cost}`);
     }
     if (res.csp_info?.solved) {
       const parts = Object.entries(res.csp_info.robot_tasks || {}).map(
@@ -519,9 +677,10 @@ class TrashRobotApp {
     this.moveIdx = 0;
     this.moveProgress = 0;
     this.loggedSteps.clear();
+    this.pulsedKeys.clear();
     this.playState = "moving";
     $("btn-pause").disabled = false;
-    this._setStatus(`${res.algorithm} đang thu gom`);
+    this._setStatus(`${res.algorithm} đang chạy`);
   }
 
   _applyFogFrame(fogFrames, stepIdx) {
@@ -541,7 +700,7 @@ class TrashRobotApp {
         this.city.setRoadblocks(this.discoveredRoadblocks);
       }
       if (ff.replanned) {
-        this._appendLog(`[${ff.step}] Phát hiện vật cản ẩn → Tái lập lộ trình`, "charge");
+        this._appendLog(`[${ff.step}] Phát hiện vật cản ẩn → Replan`, "charge");
       }
     }
     this.appliedFogStep = Math.min(stepIdx, fogFrames.length - 1);
@@ -584,6 +743,7 @@ class TrashRobotApp {
         this.playState = "done";
         $("btn-pause").disabled = true;
         if (this.selectedTrashId) this.entities.setCollectedIds([this.selectedTrashId]);
+        this.entities.triggerRobotPulse(null, "#10b981");
         const rb = this.mapData.robots[0];
         this._setMeters(
           Math.max(0, rb.max_battery - this.singleResult.battery_used),
@@ -625,19 +785,20 @@ class TrashRobotApp {
 
     if (this.missionResult) {
       const tl = this.missionResult.timeline || [];
+      const algo = this.missionResult.algorithm;
       if (tl.length <= 1 || this.moveIdx >= tl.length - 1) {
         const last = tl[tl.length - 1];
         if (last) this._applyTimelineFrame(last);
-        if (this.missionResult.algorithm === "OnlineReplan") {
+        if (algo === "OnlineReplan" || algo === "AutoPipeline") {
           this._applyFogFrame(this.missionResult.fog_frames, tl.length - 1);
         }
-        if (this.missionResult.algorithm === "AlphaBeta") {
+        if (algo === "AlphaBeta" || algo === "AutoPipeline") {
           this._animateAgentsAtFrame(this.missionResult.agent_frames, tl.length - 1, tl.length - 1, 1);
         }
         this.playState = "done";
         $("btn-pause").disabled = true;
         const sm = this.missionResult.summary;
-        this._setStatus(`${this.missionResult.algorithm}: ${sm.completed ? "Hoàn tất" : "Bị chặn"}`);
+        this._setStatus(`${algo}: ${sm.completed ? "Hoàn tất" : "Bị chặn"}`);
         return;
       }
 
@@ -646,7 +807,7 @@ class TrashRobotApp {
         this.moveProgress -= 1;
         this.moveIdx += 1;
         this._applyTimelineFrame(tl[this.moveIdx]);
-        if (this.missionResult.algorithm === "OnlineReplan") {
+        if (algo === "OnlineReplan" || algo === "AutoPipeline") {
           this._applyFogFrame(this.missionResult.fog_frames, this.moveIdx);
         }
       }
@@ -662,7 +823,7 @@ class TrashRobotApp {
         this.entities.setRobotPose(cur.pos, nxt.pos, this.moveProgress);
       }
 
-      if (this.missionResult.algorithm === "AlphaBeta") {
+      if (algo === "AlphaBeta" || algo === "AutoPipeline") {
         this._animateAgentsAtFrame(
           this.missionResult.agent_frames,
           this.moveIdx,
@@ -674,7 +835,42 @@ class TrashRobotApp {
   }
 
   _applyTimelineFrame(frame) {
-    this._setMeters(frame.battery, frame.max_battery, frame.load, frame.max_capacity);
+    if (frame.robots) {
+      for (const [rid, st] of Object.entries(frame.robots)) {
+        const bPct = st.max_battery > 0 ? Math.max(0, Math.min(100, (st.battery / st.max_battery) * 100)) : 0;
+        const lPct = st.max_capacity > 0 ? Math.max(0, Math.min(100, (st.load / st.max_capacity) * 100)) : 0;
+        const bBar = $(`mr-bat-bar-${rid}`);
+        const bTxt = $(`mr-bat-txt-${rid}`);
+        const lBar = $(`mr-load-bar-${rid}`);
+        const lTxt = $(`mr-load-txt-${rid}`);
+        if (bBar) {
+          bBar.style.width = `${bPct}%`;
+          bBar.className = `bar-fill ${bPct < 28 ? "fill-red" : "fill-green"}`;
+        }
+        if (bTxt) bTxt.textContent = `${Math.round(st.battery)}/${st.max_battery}`;
+        if (lBar) lBar.style.width = `${lPct}%`;
+        if (lTxt) lTxt.textContent = `${Math.round(st.load)}/${st.max_capacity}`;
+        if (st.event) {
+          const pKey = `${frame.step}-${rid}-${st.event}`;
+          if (!this.pulsedKeys.has(pKey)) {
+            this.pulsedKeys.add(pKey);
+            const pColor = st.purpose === "charge" ? "#22d3ee" : st.purpose === "dump" || st.purpose === "return" ? "#22c55e" : "#10b981";
+            this.entities.triggerRobotPulse(rid, pColor);
+          }
+        }
+      }
+    } else {
+      this._setMeters(frame.battery, frame.max_battery, frame.load, frame.max_capacity);
+      if (frame.event) {
+        const pKey = `${frame.step}-${frame.event}`;
+        if (!this.pulsedKeys.has(pKey)) {
+          this.pulsedKeys.add(pKey);
+          const pColor = frame.purpose === "charge" ? "#22d3ee" : frame.purpose === "dump" || frame.purpose === "return" ? "#22c55e" : "#10b981";
+          this.entities.triggerRobotPulse(null, pColor);
+        }
+      }
+    }
+
     this.entities.setCollectedIds(frame.collected_ids);
     const totalTrash = this.mapData?.trash_points?.length || 0;
     $("hud-collected").textContent = `${frame.collected_ids.length}/${totalTrash}`;

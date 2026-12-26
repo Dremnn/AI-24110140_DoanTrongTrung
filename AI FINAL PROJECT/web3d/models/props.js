@@ -130,3 +130,69 @@ export function createRoadblock({ barrierTex, transparent = false } = {}) {
   grp.add(board);
   return grp;
 }
+
+export function createStreetLamp() {
+  const grp = new THREE.Group();
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.6 });
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 1.9, 6), poleMat);
+  pole.position.y = 0.98;
+  pole.castShadow = true;
+
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.06), poleMat);
+  arm.position.set(0.18, 1.9, 0);
+
+  const head = new THREE.Mesh(
+    new THREE.BoxGeometry(0.22, 0.08, 0.14),
+    new THREE.MeshStandardMaterial({
+      color: 0xfef9c3,
+      emissive: 0xfef08a,
+      emissiveIntensity: 1.4,
+    })
+  );
+  head.position.set(0.32, 1.84, 0);
+
+  grp.add(pole, arm, head);
+  return grp;
+}
+
+export function createZebraCrosswalk(horizontal = true) {
+  const grp = new THREE.Group();
+  const stripeMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.78 });
+  const stripeGeo = new THREE.PlaneGeometry(horizontal ? 0.2 : 1.1, horizontal ? 1.1 : 0.2);
+  for (let i = -1.5; i <= 1.5; i += 1) {
+    const s = new THREE.Mesh(stripeGeo, stripeMat);
+    s.rotation.x = -Math.PI / 2;
+    s.position.set(horizontal ? i * 0.4 : 0, 0.068, horizontal ? 0 : i * 0.4);
+    grp.add(s);
+  }
+  return grp;
+}
+
+export function createTextBadge(text, bgColor = "#0f172a", textColor = "#f8fafc", scale = [1.5, 0.52]) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 192;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = bgColor;
+  ctx.beginPath();
+  ctx.roundRect(6, 8, 180, 48, 18);
+  ctx.fill();
+
+  ctx.strokeStyle = "rgba(255,255,255,0.28)";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.fillStyle = textColor;
+  ctx.font = "bold 28px Segoe UI, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, 96, 33);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(scale[0], scale[1], 1);
+  return sprite;
+}

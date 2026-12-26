@@ -71,6 +71,46 @@ body,
   color: #f8fafc;
 }
 
+.map-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--cyan);
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 999px;
+  padding: 2px 7px;
+}
+
+#single-robot-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.multi-robot-hud {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mini-rb-card {
+  background: rgba(8, 13, 22, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mini-rb-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
 .select-compact {
   width: 100%;
   min-width: 0;

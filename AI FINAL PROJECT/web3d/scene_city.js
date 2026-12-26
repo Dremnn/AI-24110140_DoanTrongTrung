@@ -9,7 +9,10 @@ import {
   createDepotYard,
   createHazardTexture,
   createRoadblock,
+  createStreetLamp,
+  createTextBadge,
   createTrafficCones,
+  createZebraCrosswalk,
 } from "/models/props.js";
 
 export { TILE_SIZE };
@@ -80,6 +83,10 @@ export class CityScene3D {
     this.previewBarrier = createRoadblock({ barrierTex: this.barrierTex, transparent: true });
     this.previewBarrier.visible = false;
     this.scene.add(this.previewBarrier);
+
+    this.followEnabled = false;
+    this.followTarget = null;
+    this._followOffset = new THREE.Vector3(10, 14, 12);
 
     this._raycaster = new THREE.Raycaster();
     this._pointerDownPos = new THREE.Vector2();
@@ -260,7 +267,16 @@ export class CityScene3D {
         this.walkableTiles.push(tile);
 
         if (cell === 0) {
-          this._addRoadMarking(r, c, grid);
+          if (
+            ((r === 10 || r === 13) && (c === 11 || c === 12)) ||
+            ((c === 10 || c === 13) && (r === 11 || r === 12))
+          ) {
+            const zebra = createZebraCrosswalk(r === 10 || r === 13);
+            zebra.position.set(pos.x, 0, pos.z);
+            this.cityGroup.add(zebra);
+          } else {
+            this._addRoadMarking(r, c, grid);
+          }
         } else if (cell === 2) {
           const cones = createTrafficCones();
           cones.position.set(pos.x, 0, pos.z);
@@ -268,13 +284,37 @@ export class CityScene3D {
         } else if (cell === 4) {
           const yard = createDepotYard();
           yard.position.set(pos.x, 0, pos.z);
+          const badge = createTextBadge("DEPOT", "rgba(22,101,52,0.92)", "#dcfce7", [1.85, 0.62]);
+          badge.position.set(0, 1.85, 0);
+          yard.add(badge);
           this.cityGroup.add(yard);
         } else if (cell === 5) {
           const { group, beacon } = createChargerStation();
           group.position.set(pos.x, 0, pos.z);
+          const badge = createTextBadge("⚡ SẠC", "rgba(14,116,144,0.92)", "#cffafe", [1.7, 0.58]);
+          badge.position.set(0, 2.0, 0);
+          group.add(badge);
           this.cityGroup.add(group);
           this.chargerBeacons.push(beacon);
         }
+      }
+    }
+
+    // Street lamps on avenue corners (outside walkable road surface)
+    for (const [lr, lc, rot] of [
+      [10, 10, 0],
+      [10, 13, Math.PI],
+      [13, 10, 0],
+      [13, 13, Math.PI],
+      [10, 5, 0],
+      [13, 18, Math.PI],
+    ]) {
+      if (lr < this.rows && lc < this.cols && grid[lr][lc] === 3) {
+        const lamp = createStreetLamp();
+        const lp = this.gridToWorld(lr, lc, 0);
+        lamp.position.set(lp.x + (lc < this.cols / 2 ? 0.72 : -0.72), 0, lp.z + (lr < this.rows / 2 ? 0.72 : -0.72));
+        lamp.rotation.y = rot;
+        this.cityGroup.add(lamp);
       }
     }
 
@@ -330,13 +370,23 @@ export class CityScene3D {
     }
   }
 
+  setFollowEnabled(enabled) {
+    this.followEnabled = Boolean(enabled);
+  }
+
+  setFollowTarget(worldPos) {
+    this.followTarget = worldPos ? worldPos.clone() : null;
+  }
+
   resetCamera() {
+    this.followEnabled = false;
     this.camera.position.copy(this.defaultCamPos);
     this.controls.target.copy(this.defaultTarget);
     this.controls.update();
   }
 
   setTopView() {
+    this.followEnabled = false;
     const span = Math.max(this.rows, this.cols) * TILE_SIZE;
     this.camera.position.set(0, span * 1.18, 0.01);
     this.controls.target.set(0, 0, 0);
@@ -363,6 +413,12 @@ export class CityScene3D {
     }
     for (const cb of this._tickCallbacks) {
       cb(dt, elapsed);
+    }
+
+    if (this.followEnabled && this.followTarget) {
+      this.controls.target.lerp(this.followTarget, 0.12);
+      const desiredCam = this.followTarget.clone().add(this._followOffset);
+      this.camera.position.lerp(desiredCam, 0.08);
     }
 
     this.controls.update();

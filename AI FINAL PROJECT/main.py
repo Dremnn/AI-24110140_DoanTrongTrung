@@ -31,6 +31,7 @@ from core.grid_map import GridMap, list_maps
 from simulation.engine import (
     ALGORITHM_CATALOG,
     compare_algorithms,
+    replan_from_state,
     run_full_mission,
     run_single_target,
 )
@@ -123,7 +124,7 @@ class APIHandler(SimpleHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         try:
             payload = self._read_json()
-            map_id = str(payload.get("map_id", "neighborhood_small"))
+            map_id = str(payload.get("map_id", "residential_city"))
             gm = _load_map(map_id)
 
             if path == "/api/solve/single":
@@ -153,6 +154,19 @@ class APIHandler(SimpleHTTPRequestHandler):
                     start=payload.get("start"),
                     goal=payload.get("goal"),
                     robot_id=payload.get("robot_id"),
+                    extra_blocked=payload.get("extra_blocked"),
+                )
+                self._send_json(200, result)
+            elif path == "/api/sim/replan":
+                result = replan_from_state(
+                    grid_map=gm,
+                    algo_name=str(payload.get("algo", "AStar")),
+                    mode=str(payload.get("mode", "single")),
+                    current_pos=payload.get("current_pos"),
+                    battery=payload.get("battery"),
+                    load=payload.get("load"),
+                    remaining_trash_ids=payload.get("remaining_trash_ids"),
+                    target_id=payload.get("target_id"),
                     extra_blocked=payload.get("extra_blocked"),
                 )
                 self._send_json(200, result)
