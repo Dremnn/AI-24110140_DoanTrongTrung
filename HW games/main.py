@@ -21,25 +21,42 @@ WEB_DIR = os.path.join(BASE_DIR, "web3d")
 
 from puzzle8.solver import (
     ACTION_COSTS as P8_COSTS,
+    and_or_search as p8_and_or,
     astar as p8_astar,
     bfs as p8_bfs,
     dfs as p8_dfs,
     dls as p8_dls,
     greedy_bfs as p8_greedy,
+    hill_climbing as p8_hill_climbing,
     ids as p8_ids,
+    local_beam_search as p8_local_beam,
+    rbfs as p8_rbfs,
     shuffle_state,
+    simulated_annealing as p8_sa,
     ucs as p8_ucs,
 )
 from vacuum.solver import (
     ACTION_COSTS as VAC_COSTS,
     ACTION_ORDERS,
+    and_or_search as v_and_or,
     astar as v_astar,
     bfs as v_bfs,
     dfs as v_dfs,
     dls as v_dls,
     greedy_bfs as v_greedy,
+    hill_climbing as v_hill_climbing,
     ids as v_ids,
+    local_beam_search as v_local_beam,
+    partial_obs_dfs as v_partial_obs,
+    rbfs as v_rbfs,
+    sensorless_bfs as v_sensorless,
+    simulated_annealing as v_sa,
     ucs as v_ucs,
+)
+from csp.solver import (
+    ac3_solve,
+    backtracking_australia,
+    forward_checking_australia,
 )
 
 
@@ -74,6 +91,7 @@ def _format_solve_response(res, cost_map):
         "expanded_count": len(res["expanded"]),
         "expanded_frames": _sample_expanded(res["expanded"]),
         "time_ms": round(res["time"] * 1000.0, 2),
+        "plan_text": str(res.get("plan_text", "")),
     }
 
 
@@ -86,6 +104,8 @@ def _solve_puzzle8(payload):
     depth_limit = max(5, min(60, int(payload.get("depth_limit", 25))))
     dls_limit = max(1, min(30, int(payload.get("dls_limit", 2))))
     ids_max_depth = max(2, min(50, int(payload.get("ids_max_depth", 30))))
+    beam_k = max(2, min(8, int(payload.get("beam_k", 2))))
+    sa_alpha = max(0.1, min(0.99, float(payload.get("sa_alpha", 0.9))))
 
     dispatch = {
         "BFS": lambda: p8_bfs(state),
@@ -95,6 +115,11 @@ def _solve_puzzle8(payload):
         "UCS": lambda: p8_ucs(state),
         "Greedy BFS": lambda: p8_greedy(state),
         "A*": lambda: p8_astar(state),
+        "RBFS": lambda: p8_rbfs(state),
+        "Hill Climbing": lambda: p8_hill_climbing(state),
+        "Simulated Annealing": lambda: p8_sa(state, alpha=sa_alpha),
+        "Local Beam": lambda: p8_local_beam(state, k=beam_k),
+        "AND-OR Search": lambda: p8_and_or(state),
     }
     if algo not in dispatch:
         raise ValueError(f"Unknown algorithm: {algo}")
@@ -117,6 +142,8 @@ def _solve_vacuum(payload):
     order = ACTION_ORDERS.get(priority_mode, ACTION_ORDERS["suck_first"])
     dls_limit = max(1, min(10, int(payload.get("dls_limit", 2))))
     ids_max_depth = max(1, min(15, int(payload.get("ids_max_depth", 10))))
+    beam_k = max(2, min(6, int(payload.get("beam_k", 2))))
+    sa_alpha = max(0.1, min(0.99, float(payload.get("sa_alpha", 0.9))))
 
     dispatch = {
         "BFS": lambda: v_bfs(state, order),
@@ -126,10 +153,29 @@ def _solve_vacuum(payload):
         "UCS": lambda: v_ucs(state, order),
         "Greedy BFS": lambda: v_greedy(state, order),
         "A*": lambda: v_astar(state, order),
+        "RBFS": lambda: v_rbfs(state, order),
+        "Hill Climbing": lambda: v_hill_climbing(state, order),
+        "Simulated Annealing": lambda: v_sa(state, alpha=sa_alpha, actions_order=order),
+        "Local Beam": lambda: v_local_beam(state, k=beam_k, actions_order=order),
+        "AND-OR Search": lambda: v_and_or(state, order),
+        "Sensorless BFS": lambda: v_sensorless(state, order),
+        "Partial Obs DFS": lambda: v_partial_obs(state, order),
     }
     if algo not in dispatch:
         raise ValueError(f"Unknown algorithm: {algo}")
     return _format_solve_response(dispatch[algo](), VAC_COSTS)
+
+
+def _solve_csp(payload):
+    algo = str(payload.get("algo", "Backtracking"))
+    preset = str(payload.get("preset", "abk"))
+    if algo == "Backtracking":
+        return backtracking_australia()
+    if algo == "Forward Checking":
+        return forward_checking_australia()
+    if algo == "AC-3":
+        return ac3_solve(preset=preset)
+    raise ValueError(f"Unknown CSP algorithm: {algo}")
 
 
 class APIHandler(SimpleHTTPRequestHandler):
@@ -187,6 +233,8 @@ class APIHandler(SimpleHTTPRequestHandler):
                 self._send_json(200, _solve_puzzle8(payload))
             elif path == "/api/vacuum/solve":
                 self._send_json(200, _solve_vacuum(payload))
+            elif path == "/api/csp/solve":
+                self._send_json(200, _solve_csp(payload))
             else:
                 self._send_json(404, {"error": f"Unknown endpoint: {path}"})
         except (ValueError, KeyError, json.JSONDecodeError) as exc:

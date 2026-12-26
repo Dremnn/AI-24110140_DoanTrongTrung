@@ -21,7 +21,7 @@
     <header class="menu-header">
       <div class="badge-pill">THREE.JS REALTIME 3D</div>
       <h1>AI SEARCH LAB 3D</h1>
-      <p class="menu-sub">BFS • DFS • DLS • IDS • UCS • Greedy BFS • A*</p>
+      <p class="menu-sub">BFS • DFS • DLS • IDS • UCS • Greedy • A* • RBFS • Hill Climbing • SA • Local Beam • AND-OR • Belief • CSP</p>
     </header>
 
     <div class="menu-cards">
@@ -64,9 +64,27 @@
         </div>
         <div class="card-meta">
           <p>Cost: Hút = 2 • Trái / Phải = 1</p>
-          <p>BFS, DFS, DLS, IDS, UCS, Greedy, A*</p>
+          <p>14 thuật toán (kể cả AND-OR &amp; Belief)</p>
         </div>
         <button id="btn-play-vac" class="btn btn-green btn-lg" type="button">CHƠI VACUUM 3D ▶</button>
+      </div>
+
+      <div id="card-csp" class="menu-card card-purple">
+        <div class="card-tag tag-purple">CSP • MAP &amp; AC-3</div>
+        <h2>CSP SOLVER</h2>
+        <div class="card-preview csp-svg-wrap" aria-hidden="true">
+          <div class="csp-mini-nodes">
+            <span class="csp-dot r">WA</span>
+            <span class="csp-dot g">NT</span>
+            <span class="csp-dot b">SA</span>
+            <span class="csp-dot r">Q</span>
+          </div>
+        </div>
+        <div class="card-meta">
+          <p>Tô màu bản đồ Úc &amp; Thu gọn miền</p>
+          <p>Backtracking, Forward Checking, AC-3</p>
+        </div>
+        <button id="btn-play-csp" class="btn btn-purple btn-lg" type="button">MỞ CSP LAB ▶</button>
       </div>
     </div>
 
@@ -139,6 +157,36 @@
         </div>
       </div>
 
+      <!-- SHARED PARAM STEPPERS (LOCAL BEAM k / SA ALPHA) -->
+      <div id="beam-row" class="control-group stepper-row hidden">
+        <span class="stepper-lbl">Số nhánh (k):</span>
+        <div class="stepper">
+          <button id="btn-beam-minus" class="btn btn-step" type="button">-</button>
+          <span id="beam-value" class="step-val text-cyan">2</span>
+          <button id="btn-beam-plus" class="btn btn-step" type="button">+</button>
+        </div>
+      </div>
+
+      <div id="sa-row" class="control-group stepper-row hidden">
+        <span class="stepper-lbl">Hệ số alpha:</span>
+        <div class="stepper">
+          <button id="btn-sa-minus" class="btn btn-step btn-amber" type="button">-</button>
+          <span id="sa-value" class="step-val text-amber">0.90</span>
+          <button id="btn-sa-plus" class="btn btn-step btn-amber" type="button">+</button>
+        </div>
+      </div>
+
+      <!-- CSP SPECIFIC CONTROLS -->
+      <div id="csp-controls" class="control-group hidden">
+        <div id="csp-preset-row" class="hidden">
+          <label class="ctrl-label">Bài toán AC-3</label>
+          <div class="prio-stack">
+            <button id="btn-preset-abk" class="btn btn-prio active" type="button">A, B, K (1..3)</button>
+            <button id="btn-preset-abc" class="btn btn-prio" type="button">A, B, C (1..5)</button>
+          </div>
+        </div>
+      </div>
+
       <!-- SPEED SLIDER -->
       <div class="control-group">
         <div class="slider-head">
@@ -182,14 +230,19 @@
         <p class="tip-line">Click phòng A/B để chỉnh bụi</p>
         <p class="tip-line">Kéo chuột xoay 3D • ESC về Menu</p>
       </div>
+
+      <div id="csp-info-card" class="info-card hidden">
+        <p id="csp-info-text" class="tip-line">X = {WA, NT, SA, Q, NSW, V, T} • D = {R, G, B}</p>
+      </div>
     </aside>
 
     <!-- CENTER 3D STAGE + STATS + COMPARISON -->
     <main class="center-panel">
       <div id="viewport-wrap" class="viewport-wrap">
         <div id="three-container" class="three-container"></div>
+        <div id="csp-stage" class="csp-stage hidden"></div>
         <div class="viewport-overlay">
-          <span class="hint-pill">Kéo xoay 360° • Cuộn zoom • Click tương tác</span>
+          <span id="hint-pill" class="hint-pill">Kéo xoay 360° • Cuộn zoom • Click tương tác</span>
           <div class="overlay-actions">
             <button id="btn-toggle-shell" class="btn btn-ghost btn-xs hidden" type="button">🏠 Xem mặt tiền</button>
             <button id="btn-reset-cam" class="btn btn-ghost btn-xs" type="button">↺ Góc nhìn</button>
@@ -230,8 +283,7 @@
 
       <div id="compare-card" class="compare-card">
         <div class="compare-header">SO SÁNH THUẬT TOÁN</div>
-        <div id="compare-row-1" class="compare-row row-4"></div>
-        <div id="compare-row-2" class="compare-row row-3"></div>
+        <div id="compare-grid" class="compare-grid"></div>
       </div>
     </main>
 

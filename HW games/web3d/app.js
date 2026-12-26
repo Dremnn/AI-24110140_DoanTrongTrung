@@ -2,7 +2,40 @@ import { Puzzle8Scene3D } from "/scene_puzzle8.js";
 import { VacuumScene3D } from "/scene_vacuum.js";
 
 const GOAL_P8 = [1, 2, 3, 4, 5, 6, 7, 8, 0];
-const ALGO_LIST = ["BFS", "DFS", "DLS", "IDS", "UCS", "Greedy BFS", "A*"];
+
+const ALGO_BY_VIEW = {
+  PUZZLE8: [
+    "BFS",
+    "DFS",
+    "DLS",
+    "IDS",
+    "UCS",
+    "Greedy BFS",
+    "A*",
+    "RBFS",
+    "Hill Climbing",
+    "Simulated Annealing",
+    "Local Beam",
+    "AND-OR Search",
+  ],
+  VACUUM: [
+    "BFS",
+    "DFS",
+    "DLS",
+    "IDS",
+    "UCS",
+    "Greedy BFS",
+    "A*",
+    "RBFS",
+    "Hill Climbing",
+    "Simulated Annealing",
+    "Local Beam",
+    "AND-OR Search",
+    "Sensorless BFS",
+    "Partial Obs DFS",
+  ],
+  CSP: ["Backtracking", "Forward Checking", "AC-3"],
+};
 
 const ALGO_THEME = {
   BFS: { color: "#38bdf8", bg: "#0f263a" },
@@ -12,6 +45,16 @@ const ALGO_THEME = {
   UCS: { color: "#facc15", bg: "#3a300e" },
   "Greedy BFS": { color: "#2dd4bf", bg: "#0e302e" },
   "A*": { color: "#60a5fa", bg: "#142644" },
+  RBFS: { color: "#818cf8", bg: "#1b1e42" },
+  "Hill Climbing": { color: "#fb7185", bg: "#3b1420" },
+  "Simulated Annealing": { color: "#f59e0b", bg: "#38240a" },
+  "Local Beam": { color: "#22d3ee", bg: "#0b2d36" },
+  "AND-OR Search": { color: "#c084fc", bg: "#2e1745" },
+  "Sensorless BFS": { color: "#34d399", bg: "#0e2e24" },
+  "Partial Obs DFS": { color: "#a3e635", bg: "#21300c" },
+  Backtracking: { color: "#a855f7", bg: "#2a1642" },
+  "Forward Checking": { color: "#38bdf8", bg: "#0f263a" },
+  "AC-3": { color: "#34d399", bg: "#0e2e24" },
 };
 
 const ALGO_TIPS = {
@@ -23,6 +66,11 @@ const ALGO_TIPS = {
     UCS: "Cost: U/D=1, L/R=2",
     "Greedy BFS": "Heuristic h(n) • Nhanh nhất",
     "A*": "f(n)=g(n)+h(n) • Tối ưu Cost",
+    RBFS: "Recursive Best-First • Tiết kiệm bộ nhớ",
+    "Hill Climbing": "Leo đồi (số ô sai vị trí)",
+    "Simulated Annealing": "Luyện kim T = T * alpha",
+    "Local Beam": "Giữ k trạng thái tốt nhất (k-NS)",
+    "AND-OR Search": "Tìm kiếm bất định (nhánh Loop)",
   },
   vacuum: {
     BFS: "Queue (FIFO) • Ít bước nhất",
@@ -32,8 +80,42 @@ const ALGO_TIPS = {
     UCS: "Cost: Suck=2, L/R=1",
     "Greedy BFS": "Heuristic h(n) • Nhanh nhất",
     "A*": "f(n)=g(n)+h(n) • Tối ưu Cost",
+    RBFS: "Recursive Best-First • Tiết kiệm bộ nhớ",
+    "Hill Climbing": "Leo đồi theo trạng thái sạch",
+    "Simulated Annealing": "Luyện kim Value = clean room",
+    "Local Beam": "Giữ k trạng thái tốt nhất (k-NS)",
+    "AND-OR Search": "Erratic Vacuum • Kế hoạch điều kiện",
+    "Sensorless BFS": "Không cảm biến • B0 = 8 trạng thái",
+    "Partial Obs DFS": "Quan sát 1 phần • Belief DFS",
+  },
+  csp: {
+    Backtracking: "Tô màu bản đồ Úc • Quay lui khi xung đột",
+    "Forward Checking": "Tỉa miền giá trị các biến kề",
+    "AC-3": "Lan truyền ràng buộc cung (Arc Consistency)",
   },
 };
+
+const AUS_LAYOUT = {
+  WA: { x: 105, y: 155 },
+  NT: { x: 245, y: 95 },
+  SA: { x: 255, y: 205 },
+  Q: { x: 400, y: 108 },
+  NSW: { x: 425, y: 208 },
+  V: { x: 375, y: 278 },
+  T: { x: 425, y: 318 },
+};
+const AUS_EDGES = [
+  ["WA", "NT"],
+  ["WA", "SA"],
+  ["NT", "SA"],
+  ["NT", "Q"],
+  ["SA", "Q"],
+  ["SA", "NSW"],
+  ["SA", "V"],
+  ["Q", "NSW"],
+  ["NSW", "V"],
+];
+const COLOR_HEX = { R: "#dc2626", G: "#16a34a", B: "#2563eb" };
 
 const $ = (id) => document.getElementById(id);
 
@@ -41,17 +123,17 @@ function fmtNodes(n) {
   return n >= 10000 ? `${(n / 1000).toFixed(1)}k` : String(n);
 }
 
-function emptyCache() {
+function emptyCache(list = []) {
   const obj = {};
-  for (const k of ALGO_LIST) obj[k] = null;
+  for (const k of list) obj[k] = null;
   return obj;
 }
 
 class SearchLabApp {
   constructor() {
-    this.view = "MENU"; // "MENU" | "PUZZLE8" | "VACUUM"
+    this.view = "MENU"; // "MENU" | "PUZZLE8" | "VACUUM" | "CSP"
     this.algo = "BFS";
-    this.mode = "idle"; // "idle" | "search" | "solve" | "done"
+    this.mode = "idle"; // "idle" | "search" | "solve" | "csp_play" | "done"
     this.paused = false;
 
     // 8-Puzzle state
@@ -66,6 +148,14 @@ class SearchLabApp {
     this.vacPriority = "suck_first";
     this.vacDlsLimit = 2;
     this.vacShellClosed = false;
+
+    // Shared Local Beam & SA params
+    this.beamK = 2;
+    this.saAlpha = 0.9;
+
+    // CSP state
+    this.cspPreset = "abk";
+    this.cspStepIdx = 0;
 
     this.compareCache = emptyCache();
     this.scene3d = null;
@@ -82,28 +172,37 @@ class SearchLabApp {
     this._tickLoop();
   }
 
+  _currentAlgos() {
+    return ALGO_BY_VIEW[this.view] || ALGO_BY_VIEW.PUZZLE8;
+  }
+
   _buildDropdownOptions() {
     const menu = $("algo-dropdown-menu");
     menu.innerHTML = "";
-    for (const opt of ALGO_LIST) {
+    for (const opt of this._currentAlgos()) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "dropdown-item";
       btn.dataset.algo = opt;
-      const th = ALGO_THEME[opt];
+      const th = ALGO_THEME[opt] || ALGO_THEME.BFS;
       btn.innerHTML = `<span class="dot" style="background:${th.color}"></span><span>${opt}</span>`;
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         this.algo = opt;
         this._closeDropdown();
-        this._syncControls();
+        if (this.view === "CSP") {
+          this._resetRun(false);
+        } else {
+          this._syncControls();
+          this._renderCompare();
+        }
       });
       menu.appendChild(btn);
     }
   }
 
   _toggleDropdown() {
-    if (this.mode === "search" || this.mode === "solve") return;
+    if (this._isBusy()) return;
     const dd = $("algo-dropdown");
     const menu = $("algo-dropdown-menu");
     const open = menu.classList.contains("hidden");
@@ -125,6 +224,7 @@ class SearchLabApp {
   _bindEvents() {
     $("card-puzzle8").addEventListener("click", () => this.openGame("PUZZLE8"));
     $("card-vacuum").addEventListener("click", () => this.openGame("VACUUM"));
+    $("card-csp").addEventListener("click", () => this.openGame("CSP"));
     $("btn-play-p8").addEventListener("click", (e) => {
       e.stopPropagation();
       this.openGame("PUZZLE8");
@@ -132,6 +232,10 @@ class SearchLabApp {
     $("btn-play-vac").addEventListener("click", (e) => {
       e.stopPropagation();
       this.openGame("VACUUM");
+    });
+    $("btn-play-csp").addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.openGame("CSP");
     });
 
     $("btn-back-menu").addEventListener("click", () => this.returnToMenu());
@@ -191,9 +295,43 @@ class SearchLabApp {
       this._renderCompare();
     });
 
+    // Local Beam (k) & SA (alpha) steppers
+    $("btn-beam-minus").addEventListener("click", () => {
+      if (this._isBusy()) return;
+      this.beamK = Math.max(2, this.beamK - 1);
+      this._syncControls();
+    });
+    $("btn-beam-plus").addEventListener("click", () => {
+      if (this._isBusy()) return;
+      this.beamK = Math.min(6, this.beamK + 1);
+      this._syncControls();
+    });
+    $("btn-sa-minus").addEventListener("click", () => {
+      if (this._isBusy()) return;
+      this.saAlpha = Math.max(0.1, Math.round((this.saAlpha - 0.05) * 100) / 100);
+      this._syncControls();
+    });
+    $("btn-sa-plus").addEventListener("click", () => {
+      if (this._isBusy()) return;
+      this.saAlpha = Math.min(0.99, Math.round((this.saAlpha + 0.05) * 100) / 100);
+      this._syncControls();
+    });
+
+    // CSP preset controls
+    $("btn-preset-abk").addEventListener("click", () => {
+      if (this._isBusy()) return;
+      this.cspPreset = "abk";
+      this._resetRun(false);
+    });
+    $("btn-preset-abc").addEventListener("click", () => {
+      if (this._isBusy()) return;
+      this.cspPreset = "abc";
+      this._resetRun(false);
+    });
+
     // Speed slider
-    $("speed-slider").addEventListener("input", (e) => {
-      $("speed-val").textContent = `${e.target.value}%`;
+    $("speed-slider").addEventListener("input", () => {
+      $("speed-val").textContent = `${$("speed-slider").value}%`;
     });
 
     // Action buttons
@@ -220,7 +358,7 @@ class SearchLabApp {
   }
 
   _isBusy() {
-    return this.mode === "search" || this.mode === "solve";
+    return this.mode === "search" || this.mode === "solve" || this.mode === "csp_play";
   }
 
   _adjustP8Limit(delta) {
@@ -239,25 +377,41 @@ class SearchLabApp {
   async openGame(target) {
     this._disposeScene();
     this.view = target;
-    this.algo = "BFS";
+    this.algo = ALGO_BY_VIEW[target][0];
+    this.compareCache = emptyCache(ALGO_BY_VIEW[target]);
+    this._buildDropdownOptions();
     this._closeDropdown();
 
     $("menu-view").classList.add("hidden");
     $("game-view").classList.remove("hidden");
 
     const isP8 = target === "PUZZLE8";
-    $("game-title").textContent = isP8 ? "8-PUZZLE" : "VACUUM";
-    $("game-title").style.color = isP8 ? "var(--amber)" : "var(--green)";
+    const isVac = target === "VACUUM";
+    const isCsp = target === "CSP";
+
+    $("game-title").textContent = isP8 ? "8-PUZZLE" : isVac ? "VACUUM" : "CSP LAB";
+    $("game-title").style.color = isP8 ? "var(--amber)" : isVac ? "var(--green)" : "var(--purple)";
 
     $("p8-controls").classList.toggle("hidden", !isP8);
-    $("vac-controls").classList.toggle("hidden", isP8);
+    $("vac-controls").classList.toggle("hidden", !isVac);
+    $("csp-controls").classList.toggle("hidden", !isCsp);
+
     $("btn-p8-shuffle").classList.toggle("hidden", !isP8);
-    $("btn-vac-random").classList.toggle("hidden", isP8);
-    $("btn-vac-swap").classList.toggle("hidden", isP8);
+    $("btn-vac-random").classList.toggle("hidden", !isVac);
+    $("btn-vac-swap").classList.toggle("hidden", !isVac);
+
     $("p8-preview-card").classList.toggle("hidden", !isP8);
-    $("vac-tip-card").classList.toggle("hidden", isP8);
-    $("vac-plan-row").classList.toggle("hidden", isP8);
-    $("btn-toggle-shell").classList.toggle("hidden", isP8);
+    $("vac-tip-card").classList.toggle("hidden", !isVac);
+    $("csp-info-card").classList.toggle("hidden", !isCsp);
+
+    $("three-container").classList.toggle("hidden", isCsp);
+    $("csp-stage").classList.toggle("hidden", !isCsp);
+    $("btn-reset-cam").classList.toggle("hidden", isCsp);
+    $("btn-toggle-shell").classList.toggle("hidden", !isVac);
+    $("hint-pill").textContent = isCsp
+      ? "CSP Visualizer • Backtracking • Forward Checking • AC-3"
+      : "Kéo xoay 360° • Cuộn zoom • Click tương tác";
+
     this.vacShellClosed = false;
     $("btn-toggle-shell").textContent = "🏠 Xem mặt tiền";
 
@@ -269,15 +423,17 @@ class SearchLabApp {
           onTileClick: (r, c) => this._onP8TileClick(r, c),
         });
         await this._shuffleP8();
-      } else {
+      } else if (isVac) {
         this.scene3d = new VacuumScene3D(container, {
           onRoomClick: (roomIdx) => this._onVacRoomClick(roomIdx),
         });
         this.vacStart = [0, 1, 1];
         this._resetRun(true);
+      } else {
+        this._resetRun(true);
       }
     } catch (err) {
-      console.error("Failed to initialize 3D scene:", err);
+      console.error("Failed to initialize scene:", err);
     }
   }
 
@@ -367,11 +523,12 @@ class SearchLabApp {
     this.result = null;
     this.frameIdx = 0;
     this.solIdx = 0;
+    this.cspStepIdx = 0;
     this.accum = 0;
     this.stepElapsed = 0;
 
     if (clearCache) {
-      this.compareCache = emptyCache();
+      this.compareCache = emptyCache(this._currentAlgos());
     }
 
     $("log-list").innerHTML = "";
@@ -380,6 +537,8 @@ class SearchLabApp {
       this._renderMiniStart();
     } else if (this.view === "VACUUM") {
       this.scene3d?.setState(this.vacStart);
+    } else if (this.view === "CSP") {
+      this._renderCspStage(null);
     }
     this._syncControls();
     this._renderStats();
@@ -399,20 +558,37 @@ class SearchLabApp {
           depth_limit: this.p8DepthLimit,
           dls_limit: this.p8DlsLimit,
           ids_max_depth: this.p8IdsMax,
+          beam_k: this.beamK,
+          sa_alpha: this.saAlpha,
         });
-      } else {
+        this.compareCache[this.algo] = this.result;
+        this.mode = "search";
+        const costTxt = this.result.found ? ` • Cost: ${this.result.total_cost}` : "";
+        this._appendLog(`Duyệt ${this.algo}`, `${this.result.expanded_count} node${costTxt}`, null, "banner");
+      } else if (this.view === "VACUUM") {
         this.result = await this._postJson("/api/vacuum/solve", {
           state: this.vacStart,
           algo: this.algo,
           priority_mode: this.vacPriority,
           dls_limit: this.vacDlsLimit,
+          beam_k: this.beamK,
+          sa_alpha: this.saAlpha,
         });
+        this.compareCache[this.algo] = this.result;
+        this.mode = "search";
+        const costTxt = this.result.found ? ` • Cost: ${this.result.total_cost}` : "";
+        this._appendLog(`Duyệt ${this.algo}`, `${this.result.expanded_count} node${costTxt}`, null, "banner");
+      } else if (this.view === "CSP") {
+        this.result = await this._postJson("/api/csp/solve", {
+          algo: this.algo,
+          preset: this.cspPreset,
+        });
+        this.compareCache[this.algo] = this.result;
+        this.mode = "csp_play";
+        this.cspStepIdx = 0;
+        this._appendLog(`Bắt đầu ${this.algo}`, `${this.result.steps.length} bước xử lý`, null, "banner");
       }
 
-      this.compareCache[this.algo] = this.result;
-      this.mode = "search";
-      const costTxt = this.result.found ? ` • Cost: ${this.result.total_cost}` : "";
-      this._appendLog(`Duyệt ${this.algo}`, `${this.result.expanded_count} node${costTxt}`, null, "banner");
       this._syncControls();
       this._renderStats();
       this._renderCompare();
@@ -423,26 +599,35 @@ class SearchLabApp {
 
   _syncControls() {
     const busy = this._isBusy();
-    const th = ALGO_THEME[this.algo];
+    const th = ALGO_THEME[this.algo] || ALGO_THEME.BFS;
 
     $("algo-dropdown-btn").disabled = busy;
     $("algo-dot").style.background = th.color;
     $("algo-label").textContent = this.algo;
     $("algo-label").style.color = th.color;
 
-    const tipMap = this.view === "PUZZLE8" ? ALGO_TIPS.puzzle8 : ALGO_TIPS.vacuum;
-    $("algo-tip").textContent = tipMap[this.algo];
+    const tipGroup = this.view === "PUZZLE8" ? ALGO_TIPS.puzzle8 : this.view === "VACUUM" ? ALGO_TIPS.vacuum : ALGO_TIPS.csp;
+    $("algo-tip").textContent = tipGroup[this.algo] || "";
     $("algo-tip").style.color = th.color;
 
     for (const item of $("algo-dropdown-menu").children) {
       const opt = item.dataset.algo;
-      const optTh = ALGO_THEME[opt];
+      const optTh = ALGO_THEME[opt] || ALGO_THEME.BFS;
       const sel = opt === this.algo;
       item.classList.toggle("selected", sel);
       item.style.background = sel ? optTh.bg : "";
       item.style.borderColor = sel ? optTh.color : "transparent";
       item.style.color = sel ? optTh.color : "";
     }
+
+    $("beam-row").classList.toggle("hidden", this.view === "CSP" || this.algo !== "Local Beam");
+    $("sa-row").classList.toggle("hidden", this.view === "CSP" || this.algo !== "Simulated Annealing");
+    $("beam-value").textContent = String(this.beamK);
+    $("sa-value").textContent = this.saAlpha.toFixed(2);
+    $("btn-beam-minus").disabled = busy;
+    $("btn-beam-plus").disabled = busy;
+    $("btn-sa-minus").disabled = busy;
+    $("btn-sa-plus").disabled = busy;
 
     if (this.view === "PUZZLE8") {
       const hasLim = this.algo === "DFS" || this.algo === "DLS" || this.algo === "IDS";
@@ -478,6 +663,20 @@ class SearchLabApp {
       $("vlim-value").textContent = String(this.vacDlsLimit);
       $("btn-vlim-minus").disabled = busy;
       $("btn-vlim-plus").disabled = busy;
+    } else if (this.view === "CSP") {
+      const isAc3 = this.algo === "AC-3";
+      $("csp-preset-row").classList.toggle("hidden", !isAc3);
+      $("btn-preset-abk").disabled = busy;
+      $("btn-preset-abc").disabled = busy;
+      $("btn-preset-abk").classList.toggle("active", this.cspPreset === "abk");
+      $("btn-preset-abc").classList.toggle("active", this.cspPreset === "abc");
+      if (!isAc3) {
+        $("csp-info-text").textContent = "X = {WA, NT, SA, Q, NSW, V, T} • D = {R, G, B}";
+      } else if (this.cspPreset === "abk") {
+        $("csp-info-text").textContent = "X = {A, B, K} • C = {A < B, B < K, A != K}";
+      } else {
+        $("csp-info-text").textContent = "X = {A, B, C} • D = {1..5} • C = {A < B, B < C}";
+      }
     }
 
     $("btn-p8-shuffle").disabled = busy;
@@ -561,9 +760,105 @@ class SearchLabApp {
     list.scrollTop = list.scrollHeight;
   }
 
+  _renderCspStage(stepObj) {
+    const stage = $("csp-stage");
+    const isAc3 = this.algo === "AC-3";
+    if (!isAc3) {
+      const assign = stepObj ? stepObj.assignment : {};
+      const domains = stepObj
+        ? stepObj.domains
+        : { WA: ["R", "G", "B"], NT: ["R", "G", "B"], SA: ["R", "G", "B"], Q: ["R", "G", "B"], NSW: ["R", "G", "B"], V: ["R", "G", "B"], T: ["R", "G", "B"] };
+      const activeVar = stepObj ? stepObj.var : "";
+
+      const lines = AUS_EDGES.map(([u, v]) => {
+        const a = AUS_LAYOUT[u];
+        const b = AUS_LAYOUT[v];
+        return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#475569" stroke-width="3" />`;
+      }).join("");
+
+      const nodes = Object.entries(AUS_LAYOUT).map(([name, pos]) => {
+        const col = assign[name] ? COLOR_HEX[assign[name]] : "#1e293b";
+        const stroke = name === activeVar ? "#fbbf24" : "#cbd5e1";
+        const sw = name === activeVar ? 4 : 2;
+        return `
+          <g>
+            <circle cx="${pos.x}" cy="${pos.y}" r="26" fill="${col}" stroke="${stroke}" stroke-width="${sw}" />
+            <text x="${pos.x}" y="${pos.y + 5}" fill="#ffffff" font-size="14" font-weight="800" text-anchor="middle">${name}</text>
+          </g>
+        `;
+      }).join("");
+
+      const pills = Object.entries(domains).map(([v, d]) => {
+        const c = assign[v] ? ` (${assign[v]})` : "";
+        return `<div class="csp-dom-pill"><strong>${v}${c}:</strong> <span>{${d.join(", ") || "∅"}}</span></div>`;
+      }).join("");
+
+      stage.innerHTML = `
+        <svg class="csp-svg" viewBox="0 0 540 360" aria-label="Australia Map Graph">
+          ${lines}
+          ${nodes}
+        </svg>
+        <div class="csp-domains-bar">${pills}</div>
+      `;
+    } else {
+      const vars = this.cspPreset === "abc" ? ["A", "B", "C"] : ["A", "B", "K"];
+      const initD = this.cspPreset === "abc"
+        ? { A: [1, 2, 3, 4, 5], B: [1, 2, 3, 4, 5], C: [1, 2, 3, 4, 5] }
+        : { A: [1, 2, 3], B: [1, 2, 3], K: [2, 3] };
+      const domains = stepObj ? stepObj.domains : initD;
+      const activeArc = stepObj ? stepObj.arc : [];
+      const queueTxt = stepObj
+        ? (stepObj.queue.length ? stepObj.queue.map(([a, b]) => `${a}${b}`).join(", ") : "Rỗng (Hoàn tất)")
+        : "Khởi tạo";
+
+      const pos = { [vars[0]]: { x: 115, y: 120 }, [vars[1]]: { x: 270, y: 120 }, [vars[2]]: { x: 425, y: 120 } };
+      const arcs = this.cspPreset === "abc"
+        ? [[vars[0], vars[1], "<"], [vars[1], vars[2], "<"]]
+        : [[vars[0], vars[1], "<"], [vars[1], vars[2], "<"], [vars[0], vars[2], "≠"]];
+
+      const lines = arcs.map(([u, v, rel]) => {
+        const isAct = (activeArc[0] === u && activeArc[1] === v) || (activeArc[0] === v && activeArc[1] === u);
+        const p1 = pos[u];
+        const p2 = pos[v];
+        const cy = u === vars[0] && v === vars[2] ? 35 : 120;
+        const pathD = cy === 35 ? `M ${p1.x} ${p1.y} Q 270 10 ${p2.x} ${p2.y}` : `M ${p1.x} ${p1.y} L ${p2.x} ${p2.y}`;
+        const lx = (p1.x + p2.x) * 0.5;
+        const ly = cy === 35 ? 48 : 108;
+        return `
+          <path d="${pathD}" fill="none" stroke="${isAct ? "#fbbf24" : "#475569"}" stroke-width="${isAct ? 4 : 3}" />
+          <text x="${lx}" y="${ly}" fill="${isAct ? "#fbbf24" : "#94a3b8"}" font-size="14" font-weight="800" text-anchor="middle">${u} ${rel} ${v}</text>
+        `;
+      }).join("");
+
+      const nodes = vars.map((name) => {
+        const p = pos[name];
+        const isSrc = activeArc[0] === name;
+        return `
+          <g>
+            <circle cx="${p.x}" cy="${p.y}" r="32" fill="#1e293b" stroke="${isSrc ? "#34d399" : "#38bdf8"}" stroke-width="3" />
+            <text x="${p.x}" y="${p.y + 6}" fill="#ffffff" font-size="18" font-weight="800" text-anchor="middle">${name}</text>
+          </g>
+        `;
+      }).join("");
+
+      const pills = vars.map((v) => {
+        return `<div class="csp-dom-pill"><strong>D(${v}):</strong> <span>{${domains[v].join(", ") || "∅"}}</span></div>`;
+      }).join("");
+
+      stage.innerHTML = `
+        <svg class="csp-svg" viewBox="0 0 540 200" aria-label="AC-3 Constraint Graph">
+          ${lines}
+          ${nodes}
+        </svg>
+        <div class="csp-domains-bar">${pills}</div>
+        <div class="csp-queue-pill">Queue Q = { ${queueTxt} }</div>
+      `;
+    }
+  }
+
   _renderStats() {
     const res = this.result;
-    const th = ALGO_THEME[this.algo];
+    const th = ALGO_THEME[this.algo] || ALGO_THEME.BFS;
     $("stat-algo").textContent = this.algo;
     $("stat-algo").style.color = th.color;
 
@@ -573,8 +868,24 @@ class SearchLabApp {
       $("stat-steps").style.color = "var(--muted)";
       $("stat-cost").textContent = "—";
       $("stat-time").textContent = "—";
+      $("vac-plan-row").classList.add("hidden");
       $("vac-plan-text").textContent = "—";
       $("progress-fill").style.width = "0%";
+      return;
+    }
+
+    if (this.view === "CSP") {
+      const total = res.steps.length;
+      const shown = this.mode === "csp_play" ? this.cspStepIdx : total;
+      $("stat-expanded").textContent = `${shown} / ${total}`;
+      $("stat-steps").textContent = res.found ? `${total} bước` : "Thất bại";
+      $("stat-steps").style.color = res.found ? "var(--green)" : "var(--red)";
+      $("stat-cost").textContent = "—";
+      $("stat-time").textContent = `${res.time_ms.toFixed(1)} ms`;
+      $("vac-plan-row").classList.add("hidden");
+      const ratio = this.mode === "done" ? 1 : shown / Math.max(1, total);
+      $("progress-fill").style.width = `${Math.min(100, ratio * 100)}%`;
+      $("progress-fill").style.background = this.mode === "done" ? "var(--green)" : th.color;
       return;
     }
 
@@ -589,11 +900,11 @@ class SearchLabApp {
     $("stat-cost").textContent = res.found ? String(res.total_cost) : "—";
     $("stat-time").textContent = `${res.time_ms.toFixed(1)} ms`;
 
-    if (this.view === "VACUUM") {
-      $("vac-plan-text").textContent = res.found
-        ? (res.actions.length ? res.actions.join(" -> ") : "0 bước (Đã sạch)")
-        : "—";
-    }
+    const planText = res.plan_text || (this.view === "VACUUM" && res.found
+      ? (res.actions.length ? res.actions.join(" -> ") : "0 bước (Đã sạch)")
+      : "");
+    $("vac-plan-row").classList.toggle("hidden", !planText);
+    if (planText) $("vac-plan-text").textContent = planText;
 
     let ratio = 0;
     if (this.mode === "done") ratio = 1;
@@ -605,52 +916,40 @@ class SearchLabApp {
   }
 
   _renderCompare() {
-    const defs = [
-      [
-        { name: "BFS", sub: "Queue" },
-        { name: "DFS", sub: this.view === "PUZZLE8" ? `lim=${this.p8DepthLimit}` : "Stack" },
-        { name: "DLS", sub: `lim=${this.view === "PUZZLE8" ? this.p8DlsLimit : this.vacDlsLimit}` },
-        { name: "IDS", sub: this.view === "PUZZLE8" ? `max=${this.p8IdsMax}` : "Iter" },
-      ],
-      [
-        { name: "UCS", sub: "Min Cost" },
-        { name: "Greedy BFS", sub: "h(n)" },
-        { name: "A*", sub: "g+h" },
-      ],
-    ];
+    const grid = $("compare-grid");
+    grid.innerHTML = "";
+    const algos = this._currentAlgos();
+    for (const name of algos) {
+      const th = ALGO_THEME[name] || ALGO_THEME.BFS;
+      const data = this.compareCache[name];
+      const box = document.createElement("div");
+      box.className = "cmp-box";
+      box.style.background = th.bg;
+      box.style.borderColor = th.color;
+      box.style.borderWidth = name === this.algo ? "2px" : "1px";
 
-    const targets = [$("compare-row-1"), $("compare-row-2")];
-    for (let r = 0; r < 2; r++) {
-      const container = targets[r];
-      container.innerHTML = "";
-      for (const item of defs[r]) {
-        const th = ALGO_THEME[item.name];
-        const data = this.compareCache[item.name];
-        const box = document.createElement("div");
-        box.className = "cmp-box";
-        box.style.background = th.bg;
-        box.style.borderColor = th.color;
-        box.style.borderWidth = item.name === this.algo ? "2px" : "1px";
-
-        const rightTxt = data ? `${data.time_ms.toFixed(1)}ms` : item.sub;
-        let statHtml = `<div class="cmp-stat" style="color:var(--muted)">—</div>`;
-        if (data) {
+      const rightTxt = data ? `${data.time_ms.toFixed(1)}ms` : "";
+      let statHtml = `<div class="cmp-stat" style="color:var(--muted)">—</div>`;
+      if (data) {
+        if (this.view === "CSP") {
+          statHtml = `<div class="cmp-stat" style="color:${data.found ? "var(--green)" : "var(--red)"}">${data.steps.length} bước</div>`;
+        } else {
           const nStr = `${fmtNodes(data.expanded_count)}n`;
           if (data.found) {
             statHtml = `<div class="cmp-stat" style="color:var(--green)">${nStr} • ${data.actions.length}b • C:${data.total_cost}</div>`;
           } else {
-            statHtml = `<div class="cmp-stat" style="color:var(--red)">${nStr} • Không thấy</div>`;
+            statHtml = `<div class="cmp-stat" style="color:var(--red)">${nStr} • Dừng</div>`;
           }
         }
-        box.innerHTML = `
-          <div class="cmp-top">
-            <span class="cmp-name" style="color:${th.color}">${item.name}</span>
-            <span class="cmp-sub">${rightTxt}</span>
-          </div>
-          ${statHtml}
-        `;
-        container.appendChild(box);
       }
+      box.innerHTML = `
+        <div class="cmp-top">
+          <span class="cmp-name" style="color:${th.color}">${name}</span>
+          <span class="cmp-sub">${rightTxt}</span>
+        </div>
+        ${statHtml}
+      `;
+      grid.appendChild(box);
     }
   }
 
@@ -680,9 +979,9 @@ class SearchLabApp {
     } else {
       const fromSt = path[stepIdx];
       const toSt = path[stepIdx + 1];
-      const movingFloors = fromSt[0] !== toSt[0];
-      const dur = movingFloors
-        ? Math.max(0.45, 1.45 - (v / 100) * 0.95)
+      const movingRooms = fromSt[0] !== toSt[0];
+      const dur = movingRooms
+        ? Math.max(0.45, 1.35 - (v / 100) * 0.9)
         : Math.max(0.28, 1.05 - (v / 100) * 0.72);
       this.scene3d?.startStep(fromSt, toSt, actName, dur * 0.92);
       const desc = `Bot:${"AB"[toSt[0]]} | A:${toSt[1] ? "Bẩn" : "Sạch"} B:${toSt[2] ? "Bẩn" : "Sạch"}`;
@@ -705,6 +1004,32 @@ class SearchLabApp {
     if (!this._isBusy() || this.paused || !this.result) return;
 
     const v = Number($("speed-slider").value);
+
+    if (this.mode === "csp_play") {
+      const stepsList = this.result.steps;
+      const rate = 1.2 + (v / 100) * 8.0;
+      this.accum += rate * dt;
+      const cnt = Math.floor(this.accum);
+      this.accum -= cnt;
+
+      for (let i = 0; i < cnt && this.cspStepIdx < stepsList.length; i++) {
+        const st = stepsList[this.cspStepIdx];
+        this.cspStepIdx += 1;
+        this._renderCspStage(st);
+        const kind = st.status === "assign" || st.status === "prune" ? "hl" : "normal";
+        this._appendLog(`Bước ${this.cspStepIdx}/${stepsList.length}`, st.note, null, kind);
+      }
+
+      if (this.cspStepIdx >= stepsList.length) {
+        this.mode = "done";
+        const msg = this.result.found ? "Hoàn tất (Goal)" : "Không có nghiệm";
+        this._appendLog(msg, `${stepsList.length} bước • ${this.result.time_ms.toFixed(1)} ms`, null, "banner");
+        this._syncControls();
+      }
+      this._renderStats();
+      return;
+    }
+
     const frames = this.result.expanded_frames;
 
     if (this.mode === "search") {
@@ -721,10 +1046,10 @@ class SearchLabApp {
         if (this.view === "PUZZLE8") {
           this.scene3d?.setState(st, false);
           const okCnt = st.reduce((acc, val, idx) => acc + (idx < 8 && val === GOAL_P8[idx] ? 1 : 0), 0);
-          const mLabel = { UCS: "Cost", "Greedy BFS": "h", "A*": "f" }[this.algo] || "Độ sâu";
+          const mLabel = { UCS: "Cost", "Greedy BFS": "h", "A*": "f", RBFS: "f", "Hill Climbing": "Sai", "Simulated Annealing": "Sai", "Local Beam": "Sai" }[this.algo] || "Độ sâu";
           this._appendLog(`Node #${nodeNum} (${mLabel} ${metric})`, `Đúng ${okCnt}/8`, st, "normal");
         } else {
-          const mLabel = { UCS: "Chi phí", "Greedy BFS": "h", "A*": "f" }[this.algo] || "Độ sâu";
+          const mLabel = { UCS: "Chi phí", "Greedy BFS": "h", "A*": "f", RBFS: "f", "Hill Climbing": "h", "Simulated Annealing": "Sạch", "Local Beam": "Sạch", "Sensorless BFS": "|B|", "Partial Obs DFS": "|B|" }[this.algo] || "Độ sâu";
           const desc = `Bot:${"AB"[st[0]]} | A:${st[1] ? "Bẩn" : "Sạch"} B:${st[2] ? "Bẩn" : "Sạch"}`;
           this._appendLog(`Node #${nodeNum} (${mLabel} ${metric})`, desc, st, "normal");
         }
@@ -755,7 +1080,7 @@ class SearchLabApp {
           }
         } else {
           this.mode = "done";
-          this._appendLog("Không tìm thấy", `Đã duyệt ${this.result.expanded_count} node`, null, "banner");
+          this._appendLog("Dừng / Không tìm thấy", `Đã duyệt ${this.result.expanded_count} node`, null, "banner");
           this._syncControls();
         }
       }

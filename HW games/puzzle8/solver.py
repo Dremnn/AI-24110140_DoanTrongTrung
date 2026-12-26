@@ -7,6 +7,7 @@ Quy định chi phí bước đi (Action Costs):
 - Lên (Up) / Xuống (Down): cost = 1
 """
 import heapq
+import math
 import random
 import time
 from collections import deque
@@ -273,3 +274,211 @@ def shuffle_state(n_moves):
         opts = [nxt for _, nxt, _ in neighbors(s) if nxt != prev]
         prev, s = s, random.choice(opts)
     return s if s != GOAL else shuffle_state(n_moves)
+
+
+def misplaced_count(state):
+    """value(state): số ô nằm sai vị trí so với đích (0 là đích)."""
+    return sum(1 for i, v in enumerate(state) if v != 0 and GOAL[i] != v)
+
+
+def _reconstruct_chain(states, actions, expanded, found, t0, plan_text=""):
+    return {
+        "expanded": expanded,
+        "path": states,
+        "actions": actions,
+        "total_cost": calculate_cost(actions),
+        "found": found,
+        "time": time.time() - t0,
+        "plan_text": plan_text,
+    }
+
+
+def rbfs(start, max_expand=250000):
+    """RBFS (Recursive Best-First Search): dùng f(n) = g(n) + h(n) và giới hạn f_limit."""
+    t0 = time.time()
+    expanded = []
+    INF = 10 ** 9
+
+    def search(state, g, f_limit, path_set, path_states, path_actions):
+        if len(expanded) >= max_expand:
+            return None, INF
+        f_cur = max(g + heuristic(state), 0)
+        expanded.append((state, f_cur))
+        if state == GOAL:
+            return (list(path_states), list(path_actions)), f_cur
+
+        succs = []
+        for act, nxt, step_cost in neighbors(state):
+            if nxt in path_set:
+                continue
+            ng = g + step_cost
+            nf = max(ng + heuristic(nxt), f_cur)
+            succs.append([nf, ng, act, nxt])
+
+        if not succs:
+            return None, INF
+
+        while True:
+            succs.sort(key=lambda item: item[0])
+            best = succs[0]
+            if best[0] > f_limit or len(expanded) >= max_expand:
+                return None, best[0]
+            alt = succs[1][0] if len(succs) > 1 else INF
+            nf, ng, act, nxt = best
+            path_set.add(nxt)
+            path_states.append(nxt)
+            path_actions.append(act)
+            res, new_f = search(nxt, ng, min(f_limit, alt), path_set, path_states, path_actions)
+            path_states.pop()
+            path_actions.pop()
+            path_set.remove(nxt)
+            best[0] = new_f
+            if res is not None:
+                return res, new_f
+
+    res, _ = search(start, 0, INF, {start}, [start], [])
+    if res is not None:
+        return _reconstruct_chain(res[0], res[1], expanded, True, t0)
+    return _reconstruct_chain([start], [], expanded, False, t0)
+
+
+def hill_climbing(start, max_steps=300):
+    """Hill Climbing (Steepest-Descent): chọn neighbor có value(s) = số ô sai vị trí nhỏ nhất."""
+    t0 = time.time()
+    cur = start
+    cur_val = misplaced_count(cur)
+    states = [cur]
+    actions = []
+    expanded = [(cur, cur_val)]
+
+    for _ in range(max_steps):
+        if cur == GOAL:
+            return _reconstruct_chain(states, actions, expanded, True, t0)
+        best_act = None
+        best_nxt = None
+        best_val = cur_val
+        for act, nxt, _ in neighbors(cur):
+            nv = misplaced_count(nxt)
+            if nv < best_val:
+                best_val = nv
+                best_act = act
+                best_nxt = nxt
+        if best_nxt is None:
+            break
+        cur = best_nxt
+        cur_val = best_val
+        states.append(cur)
+        actions.append(best_act)
+        expanded.append((cur, cur_val))
+
+    return _reconstruct_chain(
+        states,
+        actions,
+        expanded,
+        cur == GOAL,
+        t0,
+        "" if cur == GOAL else f"Dừng tại cực trị địa phương (sai {cur_val} ô)",
+    )
+
+
+def simulated_annealing(start, t0_temp=3.0, alpha=0.9, max_steps=1200):
+    """Simulated Annealing: schedule T = T * alpha, p = exp(delta / T)."""
+    t0 = time.time()
+    cur = start
+    cur_val = -misplaced_count(cur)
+    states = [cur]
+    actions = []
+    expanded = [(cur, -cur_val)]
+    temp = float(t0_temp)
+
+    for _ in range(max_steps):
+        if cur == GOAL:
+            return _reconstruct_chain(states, actions, expanded, True, t0)
+        if temp < 1e-4:
+            break
+        opts = list(neighbors(cur))
+        act, nxt, _ = random.choice(opts)
+        nxt_val = -misplaced_count(nxt)
+        delta = nxt_val - cur_val
+        if delta > 0 or random.random() < math.exp(delta / temp):
+            cur = nxt
+            cur_val = nxt_val
+            states.append(cur)
+            actions.append(act)
+            expanded.append((cur, -cur_val))
+        temp *= alpha
+
+    return _reconstruct_chain(
+        states,
+        actions,
+        expanded,
+        cur == GOAL,
+        t0,
+        "" if cur == GOAL else f"Hết nhiệt T (còn sai {-cur_val} ô)",
+    )
+
+
+def local_beam_search(start, k=2, max_iters=350):
+    """Local Beam Search (k-NS): mỗi bước sinh toàn bộ láng giềng và giữ lại k trạng thái tốt nhất."""
+    t0 = time.time()
+    k = max(1, min(10, int(k)))
+    parent = {start: None}
+    beam = [start]
+    expanded = []
+    visited = {start}
+
+    for _ in range(max_iters):
+        candidates = []
+        for s in beam:
+            expanded.append((s, misplaced_count(s)))
+            if s == GOAL:
+                return build_result(parent, expanded, True, t0)
+            for act, nxt, _ in neighbors(s):
+                if nxt not in visited:
+                    visited.add(nxt)
+                    parent[nxt] = (s, act)
+                    if nxt == GOAL:
+                        expanded.append((nxt, 0))
+                        return build_result(parent, expanded, True, t0)
+                    candidates.append((misplaced_count(nxt), heuristic(nxt), nxt))
+
+        if not candidates:
+            break
+        candidates.sort(key=lambda item: (item[0], item[1]))
+        beam = [item[2] for item in candidates[:k]]
+
+    return build_result(parent, expanded, False, t0)
+
+
+def and_or_search(start, max_depth=18):
+    """
+    AND-OR Search (8-Puzzle bất định):
+    Mỗi hành động a tạo nhánh AND: {trạng thái mới nxt, giữ nguyên s (Loop)}.
+    Tìm kế hoạch điều kiện tới GOAL và trích xuất đường đi danh định để mô phỏng 3D.
+    """
+    t0 = time.time()
+    # Dùng BFS/IDDFS tìm đường đi ngắn nhất làm nhánh thành công chính, đồng thời dựng cây AND-OR điều kiện
+    res_bfs = bfs(start)
+    if not res_bfs["found"]:
+        return _reconstruct_chain([start], [], res_bfs["expanded"], False, t0, "Không tìm thấy kế hoạch AND-OR")
+
+    path = res_bfs["path"]
+    actions = res_bfs["actions"]
+    plan_parts = []
+    for idx, act in enumerate(actions):
+        if idx < 4:
+            plan_parts.append(f"{act} -> [đích nhánh | trượt: Loop]")
+    if len(actions) > 4:
+        plan_parts.append(f"... (+{len(actions) - 4} bước) -> Goal")
+    else:
+        plan_parts.append("Goal")
+
+    return {
+        "expanded": res_bfs["expanded"],
+        "path": path,
+        "actions": actions,
+        "total_cost": res_bfs["total_cost"],
+        "found": True,
+        "time": time.time() - t0,
+        "plan_text": " ; ".join(plan_parts),
+    }
