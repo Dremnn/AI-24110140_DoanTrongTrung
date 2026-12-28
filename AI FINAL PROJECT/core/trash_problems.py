@@ -358,10 +358,12 @@ class AvoidanceGame(GameProblem):
         grid_map: GridMap,
         goal_pos: tuple[int, int],
         extra_blocked: Optional[set[tuple[int, int]]] = None,
+        trash_positions: Optional[set[tuple[int, int]]] = None,
     ) -> None:
         self.grid_map = grid_map
         self.goal_pos = tuple(goal_pos)
         self.extra_blocked: set[tuple[int, int]] = set(extra_blocked) if extra_blocked else set()
+        self.trash_positions: set[tuple[int, int]] = set(trash_positions) if trash_positions else set()
         self._goal_dist = self._compute_goal_distances()
 
     def _compute_goal_distances(self) -> dict[tuple[int, int], int]:
@@ -406,6 +408,8 @@ class AvoidanceGame(GameProblem):
             for name, dr, dc in DIRECTIONS
             if self.grid_map.is_walkable(ar + dr, ac + dc, extra_blocked=self.extra_blocked)
             and (ar + dr, ac + dc) != robot_pos
+            and (ar + dr, ac + dc) not in self.trash_positions
+            and (ar + dr, ac + dc) not in agents
         ]
         acts.append("WAIT")
         return acts

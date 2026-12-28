@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Optional
 
-from algorithms.adversarial import alpha_beta_search, run_adversarial_episode
+from algorithms.adversarial import advance_agents, alpha_beta_search, run_adversarial_episode
 from algorithms.complex_env import online_replan
 from algorithms.csp import backtracking_csp
 from algorithms.informed import astar, greedy_bfs
@@ -359,6 +359,7 @@ def run_single_target(
             goal=goal_pos,
             agents=demo_agents,
             extra_blocked=blocked,
+            trash_positions={tp.pos for tp in grid_map.trash_points},
         )
         data["start"] = [start_pos[0], start_pos[1]]
         data["goal"] = [goal_pos[0], goal_pos[1]]
@@ -1205,6 +1206,7 @@ def _run_adversarial_mission(
             goal=goal_pos,
             agents=agents_state,
             extra_blocked=blocked,
+            trash_positions={tp.pos for tp in remaining},
         )
         agents_state = ep["final_agents"]
         total_nodes += ep["nodes_expanded"]
@@ -1711,7 +1713,15 @@ def _run_auto_pipeline_mission(
                     else:
                         nxt, act = cur, "WAIT"
                 else:
-                    game = AvoidanceGame(grid_map, goal_pos, extra_blocked=known_blocked)
+                    uncollected_trash = {
+                        tp.pos for tid, tp in trash_by_id.items() if tid not in collected_ids
+                    }
+                    game = AvoidanceGame(
+                        grid_map,
+                        goal_pos,
+                        extra_blocked=known_blocked,
+                        trash_positions=uncollected_trash,
+                    )
                     ab = alpha_beta_search(
                         game,
                         (cur, tuple(a["pos"] for a in sim_agents)),
@@ -1734,19 +1744,16 @@ def _run_auto_pipeline_mission(
 
             intended[rid] = (nxt, act)
 
-        # Advance dynamic agents
+        # Advance dynamic agents (shared vehicle + pedestrian collision & trash avoidance)
+        uncollected_trash = {tp.pos for tid, tp in trash_by_id.items() if tid not in collected_ids}
         old_agent_pos = {a["pos"] for a in sim_agents}
-        for ag in sim_agents:
-            patrol = ag["patrol"]
-            if len(patrol) <= 1:
-                continue
-            if ag["kind"] == "pedestrian" and tick % 2 != 0:
-                continue
-            nxt_idx = (ag["idx"] + 1) % len(patrol)
-            cand = tuple(patrol[nxt_idx])
-            if grid_map.is_walkable(cand[0], cand[1], extra_blocked=known_blocked):
-                ag["idx"] = nxt_idx
-                ag["pos"] = cand
+        advance_agents(
+            sim_agents,
+            tick,
+            grid_map,
+            known_blocked,
+            trash_positions=uncollected_trash,
+        )
         new_agent_pos = {a["pos"] for a in sim_agents}
 
         # Apply robot moves with anti-collision yield/sidestep

@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from algorithms.informed.astar import astar
-from core.grid_map import ACTION_DELTA, GridMap
+from core.grid_map import ACTION_DELTA, DIRECTIONS, GridMap
 from core.trash_problems import AvoidanceGame, TrashPathProblem
 
 DELTA_TO_ACTION = {delta: name for name, delta in ACTION_DELTA.items()}
@@ -94,23 +94,101 @@ def alpha_beta_search(
     }
 
 
-def _advance_agents(
+def _manhattan(a: tuple[int, int], b: tuple[int, int]) -> int:
+    return abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+
+def advance_agents(
     agents: list[dict[str, Any]],
     tick: int,
     grid_map: GridMap,
     blocked: set[tuple[int, int]],
+    trash_positions: Optional[Iterable[tuple[int, int]]] = None,
 ) -> None:
+    """
+    Cập nhật vị trí cho các tác nhân động (xe ô tô & người đi bộ) theo cơ chế dùng chung:
+    - Không đi xuyên qua rác chưa thu gom (trash_positions) hoặc vật cản.
+    - Kiểm tra va chạm với mọi tác nhân động khác (xe-xe, xe-người, người-người),
+      tránh chồng ô và tránh đổi chỗ đối đầu; nếu bị chắn sẽ né sang ô trống hợp lệ hoặc WAIT.
+    """
+    static_blocked = set(blocked)
+    if trash_positions:
+        static_blocked.update(tuple(p) for p in trash_positions)
+
+    occupied: set[tuple[int, int]] = {tuple(ag["pos"]) for ag in agents}
+
     for ag in agents:
         patrol = ag.get("patrol") or []
         if len(patrol) <= 1:
             continue
         if ag["kind"] == "pedestrian" and tick % 2 != 0:
             continue
-        nxt_idx = (ag["idx"] + 1) % len(patrol)
+
+        cur_pos = tuple(ag["pos"])
+        occupied.discard(cur_pos)
+
+        nxt_idx = (int(ag["idx"]) + 1) % len(patrol)
         cand = tuple(patrol[nxt_idx])
-        if grid_map.is_walkable(cand[0], cand[1], extra_blocked=blocked):
+
+        def is_free(cell: tuple[int, int]) -> bool:
+            return (
+                grid_map.is_walkable(cell[0], cell[1], extra_blocked=static_blocked)
+                and cell not in occupied
+            )
+
+        if _manhattan(cur_pos, cand) <= 1 and is_free(cand):
+            ag["prev_pos"] = cur_pos
             ag["idx"] = nxt_idx
             ag["pos"] = cand
+            occupied.add(cand)
+            continue
+
+        after_idx = (nxt_idx + 1) % len(patrol)
+        after_cand = tuple(patrol[after_idx])
+        cand_is_static_blocked = not grid_map.is_walkable(
+            cand[0], cand[1], extra_blocked=static_blocked
+        )
+        prev_pos = ag.get("prev_pos")
+
+        free_neighbors = [
+            (cur_pos[0] + dr, cur_pos[1] + dc)
+            for _, dr, dc in DIRECTIONS
+            if is_free((cur_pos[0] + dr, cur_pos[1] + dc))
+        ]
+
+        chosen: Optional[tuple[int, int]] = None
+        new_idx = int(ag["idx"])
+
+        if cand_is_static_blocked and after_cand in free_neighbors:
+            chosen = after_cand
+            new_idx = after_idx
+        elif _manhattan(cur_pos, cand) > 1 and not cand_is_static_blocked:
+            # Đang quay lại lộ trình patrol sau khi né
+            closer = [adj for adj in free_neighbors if _manhattan(adj, cand) < _manhattan(cur_pos, cand)]
+            if closer:
+                chosen = min(closer, key=lambda adj: (_manhattan(adj, cand), adj == prev_pos))
+        else:
+            # Né sang ô trống lân cận nếu không làm đi lùi/dao động trên ngõ hẹp; ngược lại WAIT
+            target = after_cand
+            cur_d = _manhattan(cur_pos, target)
+            bypass = [
+                adj
+                for adj in free_neighbors
+                if adj != prev_pos and _manhattan(adj, target) <= cur_d
+            ]
+            if bypass:
+                chosen = min(bypass, key=lambda adj: _manhattan(adj, target))
+
+        if chosen is not None:
+            ag["prev_pos"] = cur_pos
+            ag["pos"] = chosen
+            ag["idx"] = new_idx
+            occupied.add(chosen)
+        else:
+            occupied.add(cur_pos)
+
+
+_advance_agents = advance_agents
 
 
 def run_adversarial_episode(
@@ -119,6 +197,7 @@ def run_adversarial_episode(
     goal: tuple[int, int],
     agents: Optional[list[dict[str, Any]]] = None,
     extra_blocked: Optional[set[tuple[int, int]]] = None,
+    trash_positions: Optional[Iterable[tuple[int, int]]] = None,
     max_depth: int = 3,
     threat_radius: int = 3,
     max_steps: int = 240,
@@ -132,6 +211,10 @@ def run_adversarial_episode(
     cur = tuple(start)
     goal_pos = tuple(goal)
     blocked = set(extra_blocked or ())
+    if trash_positions is None:
+        active_trash = {tp.pos for tp in grid_map.trash_points}
+    else:
+        active_trash = {tuple(p) for p in trash_positions}
 
     sim_agents: list[dict[str, Any]] = []
     if agents is not None:
@@ -183,7 +266,7 @@ def run_adversarial_episode(
             "time_ms": round(elapsed_ms, 4),
         }
 
-    game = AvoidanceGame(grid_map, goal_pos, extra_blocked=blocked)
+    game = AvoidanceGame(grid_map, goal_pos, extra_blocked=blocked, trash_positions=active_trash)
     path: list[tuple[int, int]] = [cur]
     actions: list[str] = []
     agent_frames: list[list[Any]] = [
@@ -254,7 +337,7 @@ def run_adversarial_episode(
             act = DELTA_TO_ACTION.get(delta, "WAIT")
 
         old_agent_positions = {a["pos"] for a in sim_agents}
-        _advance_agents(sim_agents, tick, grid_map, blocked)
+        advance_agents(sim_agents, tick, grid_map, blocked, trash_positions=active_trash)
         new_agent_positions = {a["pos"] for a in sim_agents}
 
         # Nếu nước đi dự kiến va chạm trực tiếp với bước tuần tra tiếp theo của tác nhân -> chủ động nhường hoặc tránh sang ô trống

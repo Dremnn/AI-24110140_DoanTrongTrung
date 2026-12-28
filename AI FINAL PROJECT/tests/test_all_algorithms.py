@@ -20,10 +20,11 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
+from algorithms.adversarial import advance_agents, run_adversarial_episode
 from algorithms.csp import backtracking_csp
 from algorithms.local_search import hill_climbing, simulated_annealing
 from core.grid_map import GridMap
-from core.trash_problems import MultiRobotCSP, TrashRouteProblem
+from core.trash_problems import AvoidanceGame, MultiRobotCSP, TrashRouteProblem
 from main import create_server
 from simulation.benchmark import run_benchmarks
 from simulation.engine import (
@@ -176,6 +177,132 @@ class TestAllAlgorithmsAndPipeline(unittest.TestCase):
         self.assertEqual(mission["collisions"], 0)
         self.assertGreaterEqual(mission["alpha_beta_calls"], 1)
         self.assertEqual(mission["summary"]["trash_collected"], 10)
+
+        # Kiểm tra bất biến va chạm trên bản đồ flagship:
+        # 1) Không 2 tác nhân động nào trùng ô trong cùng 1 frame
+        # 2) Ở single-target, mọi điểm rác đều chưa thu gom nên không xe/người nào đi xuyên qua rác
+        all_trash = {tp.pos for tp in self.gm.trash_points}
+        for frame in single["agent_frames"]:
+            positions = [tuple(item[2]) for item in frame]
+            self.assertEqual(len(positions), len(set(positions)), f"Agent overlap in frame: {frame}")
+            for pos in positions:
+                self.assertNotIn(pos, all_trash, f"Agent stepped onto uncollected trash at {pos}")
+
+        for frame in mission["agent_frames"]:
+            positions = [tuple(item[2]) for item in frame]
+            self.assertEqual(len(positions), len(set(positions)), f"Agent overlap in mission frame: {frame}")
+
+    def test_dynamic_agent_collision_vehicle_pedestrian_trash(self) -> None:
+        # Bản đồ 5x5 thông thoáng để kiểm tra va chạm xe-người-rác
+        small_gm = GridMap(
+            map_id="test_col",
+            name="Test Collision",
+            description="",
+            grid=[[0] * 5 for _ in range(5)],
+            depots=[(0, 0)],
+            chargers=[(0, 4)],
+            robots=[],
+            trash_points=[],
+        )
+        trash_set = {(2, 2)}
+
+        # 1) Xe và người đi bộ đều không đi xuyên qua rác; khi rác được dọn thì đi qua bình thường
+        agents = [
+            {
+                "id": "V1",
+                "kind": "vehicle",
+                "pos": (2, 1),
+                "patrol": [(2, 1), (2, 2), (2, 3), (2, 2)],
+                "idx": 0,
+            },
+            {
+                "id": "P1",
+                "kind": "pedestrian",
+                "pos": (1, 2),
+                "patrol": [(1, 2), (2, 2), (3, 2), (2, 2)],
+                "idx": 0,
+            },
+        ]
+        for tick in range(1, 9):
+            advance_agents(agents, tick, small_gm, set(), trash_positions=trash_set)
+            positions = [tuple(a["pos"]) for a in agents]
+            self.assertEqual(len(positions), len(set(positions)), "Vehicle and pedestrian overlapped")
+            for pos in positions:
+                self.assertNotIn(pos, trash_set, f"Dynamic agent stepped onto trash at tick {tick}")
+
+        # Sau khi thu gom rác (trash_set rỗng), xe có thể đi qua (2, 2)
+        corridor_gm = GridMap(
+            map_id="test_corridor",
+            name="Test Corridor",
+            description="",
+            grid=[
+                [3, 3, 3, 3, 3],
+                [0, 0, 0, 0, 0],
+                [3, 3, 3, 3, 3],
+            ],
+            depots=[(1, 0)],
+            chargers=[(1, 4)],
+            robots=[],
+            trash_points=[],
+        )
+        v_only = [
+            {
+                "id": "V_cor",
+                "kind": "vehicle",
+                "pos": (1, 1),
+                "patrol": [(1, 1), (1, 2), (1, 3), (1, 2)],
+                "idx": 0,
+            }
+        ]
+        advance_agents(v_only, 1, corridor_gm, set(), trash_positions={(1, 2)})
+        self.assertEqual(v_only[0]["pos"], (1, 1), "Vehicle must WAIT in 1-lane corridor blocked by trash")
+        advance_agents(v_only, 2, corridor_gm, set(), trash_positions=set())
+        self.assertEqual(v_only[0]["pos"], (1, 2), "Vehicle must resume after trash is collected")
+
+        # 2) Hai xe đối đầu / giao nhau không đâm nhau và không đổi chỗ xuyên qua nhau
+        head_on = [
+            {"id": "V1", "kind": "vehicle", "pos": (1, 1), "patrol": [(1, 1), (1, 2), (1, 3)], "idx": 0},
+            {"id": "V2", "kind": "vehicle", "pos": (1, 2), "patrol": [(1, 2), (1, 1), (1, 0)], "idx": 0},
+        ]
+        prev_pos = {a["id"]: a["pos"] for a in head_on}
+        for tick in range(1, 7):
+            advance_agents(head_on, tick, small_gm, set(), trash_positions=set())
+            cur_pos = {a["id"]: a["pos"] for a in head_on}
+            self.assertNotEqual(cur_pos["V1"], cur_pos["V2"])
+            self.assertFalse(
+                cur_pos["V1"] == prev_pos["V2"] and cur_pos["V2"] == prev_pos["V1"],
+                "Vehicles swapped cells head-on",
+            )
+            prev_pos = cur_pos
+
+        # 3) AvoidanceGame: MIN không được bước vào ô rác hay ô tác nhân khác; MAX vẫn tới được goal là rác
+        game = AvoidanceGame(small_gm, goal_pos=(2, 2), trash_positions=trash_set)
+        min_acts = game.actions(((4, 1), ((2, 1), (1, 1))), "MIN")
+        self.assertNotIn("RIGHT", min_acts)  # (2, 2) là rác
+        self.assertNotIn("UP", min_acts)     # (1, 1) có tác nhân khác
+        max_acts = game.actions(((2, 1), ((0, 0),)), "MAX")
+        self.assertIn("RIGHT", max_acts)     # Robot vẫn vào được ô đích (2, 2) dù là rác
+
+        ep = run_adversarial_episode(
+            small_gm,
+            start=(0, 0),
+            goal=(2, 2),
+            agents=[
+                {
+                    "id": "V1",
+                    "kind": "vehicle",
+                    "pos": (2, 1),
+                    "patrol": [(2, 1), (2, 2), (2, 3), (2, 2)],
+                    "idx": 0,
+                }
+            ],
+            trash_positions=trash_set,
+        )
+        self.assertTrue(ep["found"])
+        self.assertEqual(ep["path"][-1], [2, 2])
+        for frame in ep["agent_frames"]:
+            for _, _, pos in frame:
+                self.assertNotEqual(tuple(pos), (2, 2))
 
     def test_auto_pipeline_four_layers(self) -> None:
         res = run_full_mission(self.gm, "AutoPipeline")

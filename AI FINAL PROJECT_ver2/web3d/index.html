@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EcoBot 3D — Robot Thu Gom Rác</title>
+  <link rel="stylesheet" href="/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "@dgreenheck/ez-tree": "/vendor/ez-tree.es.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="stage">
+    <!-- FULL-BLEED 3D VIEWPORT -->
+    <div id="viewport-3d"></div>
+
+    <!-- TOP-LEFT FLOATING CONTROL DOCK -->
+    <aside class="hud-card dock-left">
+      <div class="dock-title">
+        <span class="brand">🤖 EcoBot 3D</span>
+        <span class="title-pills">
+          <span id="fps-pill" class="fps-pill">-- FPS</span>
+          <span id="map-size-pill" class="map-pill">—</span>
+        </span>
+      </div>
+
+      <div class="segmented" role="group" aria-label="Chế độ">
+        <button id="mode-single" class="seg-btn active" type="button" data-mode="single">1 điểm</button>
+        <button id="mode-mission" class="seg-btn" type="button" data-mode="mission">Toàn map</button>
+      </div>
+
+      <div id="target-group">
+        <select id="trash-select" class="select-compact" aria-label="Điểm rác"></select>
+      </div>
+
+      <div id="algo-dropdown" class="dropdown">
+        <button id="algo-dropdown-btn" class="dropdown-btn" type="button" aria-expanded="false">
+          <span class="dd-left">
+            <i id="algo-dot" class="dot" style="background:#38bdf8"></i>
+            <span id="algo-label">BFS</span>
+          </span>
+          <span class="chevron">▾</span>
+        </button>
+        <div id="algo-dropdown-menu" class="dropdown-menu hidden"></div>
+      </div>
+
+      <div class="tool-row">
+        <button id="btn-roadblock-mode" class="btn btn-outline btn-sm flex-1" type="button" title="Click lên đường để đặt/xóa rào chắn">
+          🚧 Rào
+        </button>
+        <button id="btn-rotate-obstacle" class="btn btn-outline btn-sm" type="button" title="Xoay vật cản 90° (Phím R)">
+          ↻ 0°
+        </button>
+        <button id="btn-clear-roadblocks" class="btn btn-ghost btn-sm" type="button" title="Xóa hết rào chắn">
+          ✕ <span id="roadblock-count">0</span>
+        </button>
+      </div>
+
+      <div class="play-row">
+        <button id="btn-run" class="btn btn-primary flex-1" type="button">▶ Chạy</button>
+        <button id="btn-pause" class="btn btn-ghost" type="button" disabled title="Tạm dừng / Tiếp tục">⏸</button>
+        <button id="btn-reset" class="btn btn-ghost" type="button" title="Đặt lại">↺</button>
+      </div>
+
+      <div class="footer-row">
+        <div class="speed-box">
+          <input id="speed-range" type="range" min="1" max="10" step="1" value="4" aria-label="Tốc độ" />
+          <span id="speed-val">4x</span>
+        </div>
+        <label class="chk-mini" title="Hiện các ô đã duyệt">
+          <input id="chk-show-expanded" type="checkbox" checked />
+          <span>Ô duyệt</span>
+        </label>
+      </div>
+    </aside>
+
+    <!-- TOP-CENTER COMPACT STATUS PILL -->
+    <div id="status-pill" class="status-pill">Sẵn sàng</div>
+
+    <!-- TOP-RIGHT FLOATING ROBOT HUD -->
+    <aside class="hud-card dock-right">
+      <div class="hud-head">
+        <strong id="hud-robot-name">EcoBot-01</strong>
+        <div class="icon-actions">
+          <button id="btn-follow-cam" class="btn-icon" type="button" title="Camera bám theo Robot">🎥</button>
+          <button id="btn-eye-view" class="btn-icon" type="button" title="Góc tầm mắt 1.7m">👁</button>
+          <button id="btn-top-view" class="btn-icon" type="button" title="Nhìn từ trên">⊞</button>
+          <button id="btn-reset-cam" class="btn-icon" type="button" title="Góc nhìn 3/4">⌖</button>
+          <button id="btn-toggle-stats" class="btn-icon" type="button" title="Thống kê & So sánh">📊</button>
+        </div>
+      </div>
+
+      <div id="single-robot-bars">
+        <div class="bar-row">
+          <span class="bar-ico" title="Pin">⚡</span>
+          <div class="bar-track"><div id="hud-battery-bar" class="bar-fill fill-green" style="width:100%"></div></div>
+          <span id="hud-battery-text" class="bar-val">155/155</span>
+        </div>
+
+        <div class="bar-row">
+          <span class="bar-ico" title="Tải rác">🗑</span>
+          <div class="bar-track"><div id="hud-load-bar" class="bar-fill fill-cyan" style="width:0%"></div></div>
+          <span id="hud-load-text" class="bar-val">0/65</span>
+        </div>
+      </div>
+
+      <div id="multi-robot-hud" class="multi-robot-hud hidden"></div>
+
+      <div class="chips-grid">
+        <div class="chip"><span>Rác</span><strong id="hud-collected">0/5</strong></div>
+        <div class="chip"><span>Bước</span><strong id="hud-steps">0</strong></div>
+        <div class="chip"><span>Cost</span><strong id="hud-cost">0</strong></div>
+        <div class="chip"><span>Depot/Sạc</span><strong id="hud-trips">0/0</strong></div>
+      </div>
+    </aside>
+
+    <!-- OPTIONAL COMPACT STATS / COMPARE POPOVER -->
+    <section id="stats-popover" class="hud-card stats-popover hidden">
+      <div class="hud-head">
+        <strong>Thống kê &amp; Đối chiếu</strong>
+        <button id="btn-close-stats" class="btn-icon" type="button" title="Đóng">✕</button>
+      </div>
+
+      <button id="btn-compare" class="btn btn-amber btn-sm" type="button">⚖ So sánh thuật toán</button>
+
+      <table class="compare-table">
+        <thead>
+          <tr>
+            <th></th>
+            <th>Bước</th>
+            <th>Cost</th>
+            <th>Pin</th>
+            <th>Nút</th>
+            <th>ms</th>
+          </tr>
+        </thead>
+        <tbody id="compare-body">
+          <tr><td colspan="6" class="empty-cell">—</td></tr>
+        </tbody>
+      </table>
+
+      <ul id="log-list" class="log-list"></ul>
+    </section>
+
+    <!-- BOTTOM-CENTER MINIMAL LEGEND -->
+    <div class="vp-legend">
+      <span><i class="sw sw-road"></i>Đường</span>
+      <span><i class="sw sw-alley"></i>Hẻm</span>
+      <span><i class="sw sw-restricted"></i>Hạn chế</span>
+      <span><i class="sw sw-depot"></i>Depot</span>
+      <span><i class="sw sw-charger"></i>Sạc</span>
+      <span><i class="sw sw-trash"></i>Rác</span>
+      <span><i class="sw sw-block"></i>Rào</span>
+    </div>
+    <!-- LOADING OVERLAY -->
+    <div id="loading-overlay" class="loading-overlay">
+      <div class="loading-spinner"></div>
+      <div id="loading-msg" class="loading-msg">Đang tải khu đô thị 3D tả thực…</div>
+      <div id="loading-err" class="loading-err"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
