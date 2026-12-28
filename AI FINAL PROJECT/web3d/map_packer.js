@@ -51,6 +51,7 @@ function tileRoadScore(grid, r, c) {
   const cols = rows > 0 ? grid[0].length : 0;
   if (r < 0 || c < 0 || r >= rows || c >= cols) return 0;
   const cell = grid[r][c];
+  if (cell === 6) return 0;
   if (cell === 0) return 3;
   if (cell === 1 || cell === 4 || cell === 5) return 2;
   if (cell === 2) return 1;
@@ -202,20 +203,29 @@ export function packCityBlocks(mapData) {
     }
   }
 
-  // 4. Fill remaining 1x1 cells with single houses and varied trees/bushes
+  // 4. Fill remaining 1x1 cells (cell === 3 only; skip cell === 6 outside map)
+  const isEdgeLot = (r, c) => {
+    if (r === 0 || c === 0 || r === rows - 1 || c === cols - 1) return true;
+    return (
+      grid[r - 1][c] === 6 ||
+      grid[r + 1][c] === 6 ||
+      grid[r][c - 1] === 6 ||
+      grid[r][c + 1] === 6
+    );
+  };
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       if (grid[r][c] !== 3 || occupied[r][c]) continue;
-      const isBorder = r === 0 || c === 0 || r === rows - 1 || c === cols - 1;
+      const isBorder = isEdgeLot(r, c);
 
       const prefab = isBorder
         ? pickWeighted(
             [
-              { id: "pine_tall", w: 34 },
-              { id: "oak_wide", w: 26 },
+              { id: "pine_tall", w: 36 },
+              { id: "oak_wide", w: 28 },
               { id: "tree_small", w: 18 },
-              { id: "bush_cluster", w: 12 },
-              { id: "house_1x1", w: 10 },
+              { id: "bush_cluster", w: 14 },
+              { id: "house_1x1", w: 4 },
             ],
             rng
           )

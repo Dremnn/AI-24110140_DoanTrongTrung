@@ -9,7 +9,7 @@ import time
 from typing import Any, Iterable, Optional
 
 from algorithms.informed.astar import astar
-from core.grid_map import ACTION_DELTA, GridMap
+from core.grid_map import ACTION_DELTA, OUTSIDE, GridMap
 from core.trash_problems import TrashPathProblem
 
 DELTA_TO_ACTION = {delta: name for name, delta in ACTION_DELTA.items()}
@@ -50,6 +50,8 @@ def online_replan(
         new_obs: list[list[int]] = []
         for rr in range(max(0, pr - sensor_radius), min(grid_map.rows, pr + sensor_radius + 1)):
             for cc in range(max(0, pc - sensor_radius), min(grid_map.cols, pc + sensor_radius + 1)):
+                if grid_map.cell_type(rr, cc) == OUTSIDE:
+                    continue
                 cell = (rr, cc)
                 if cell not in discovered:
                     discovered.add(cell)

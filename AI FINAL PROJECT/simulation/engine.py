@@ -18,7 +18,7 @@ from algorithms.informed import astar, greedy_bfs
 from algorithms.local_search import hill_climbing, simulated_annealing
 from algorithms.uninformed import bfs, ucs
 from core.entities import Robot, TrashPoint
-from core.grid_map import ACTION_DELTA, DIRECTIONS, GridMap
+from core.grid_map import ACTION_DELTA, DIRECTIONS, OUTSIDE, GridMap
 from core.structures import SearchResult
 from core.trash_problems import AvoidanceGame, MultiRobotCSP, TrashPathProblem, TrashRouteProblem
 
@@ -897,6 +897,8 @@ def _run_online_mission(
         init_obs: list[list[int]] = []
         for rr in range(max(0, pr - robot.sensor_radius), min(grid_map.rows, pr + robot.sensor_radius + 1)):
             for cc in range(max(0, pc - robot.sensor_radius), min(grid_map.cols, pc + robot.sensor_radius + 1)):
+                if grid_map.cell_type(rr, cc) == OUTSIDE:
+                    continue
                 cell = (rr, cc)
                 discovered.add(cell)
                 init_rev.append([rr, cc])
@@ -1510,6 +1512,8 @@ def _run_auto_pipeline_mission(
             rad = st["robot"].sensor_radius
             for rr in range(max(0, pr - rad), min(grid_map.rows, pr + rad + 1)):
                 for cc in range(max(0, pc - rad), min(grid_map.cols, pc + rad + 1)):
+                    if grid_map.cell_type(rr, cc) == OUTSIDE:
+                        continue
                     cell = (rr, cc)
                     if cell not in discovered:
                         discovered.add(cell)

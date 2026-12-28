@@ -52,7 +52,7 @@ export class SearchOverlay {
     const mat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(hexColor),
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.32,
       depthWrite: false,
     });
 
@@ -60,7 +60,7 @@ export class SearchOverlay {
     const dummy = new THREE.Object3D();
     for (let i = 0; i < unique.length; i++) {
       const [r, c] = unique[i];
-      const p = this.city.gridToWorld(r, c, 0.085);
+      const p = this.city.gridToWorld(r, c, 0.08);
       dummy.position.copy(p);
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
@@ -91,19 +91,19 @@ export class SearchOverlay {
   _addRouteTube(pathCoords, hexColor) {
     if (!pathCoords || pathCoords.length < 2) return;
 
-    const pts = pathCoords.map(([r, c]) => this.city.gridToWorld(r, c, 0.24));
+    const pts = pathCoords.map(([r, c]) => this.city.gridToWorld(r, c, 0.3));
     const curve = new THREE.CatmullRomCurve3(pts, false, "catmullrom", 0.08);
-    const tubeGeo = new THREE.TubeGeometry(curve, Math.max(12, pts.length * 4), 0.11, 8, false);
+    const tubeGeo = new THREE.TubeGeometry(curve, Math.max(12, pts.length * 4), 0.24, 8, false);
     const tubeMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(hexColor),
       emissive: new THREE.Color(hexColor),
-      emissiveIntensity: 0.75,
+      emissiveIntensity: 0.65,
       roughness: 0.25,
     });
     const tube = new THREE.Mesh(tubeGeo, tubeMat);
     this.pathGroup.add(tube);
 
-    const nodeGeo = new THREE.SphereGeometry(0.14, 10, 10);
+    const nodeGeo = new THREE.SphereGeometry(0.32, 10, 10);
     for (const p of [pts[0], pts[pts.length - 1]]) {
       const marker = new THREE.Mesh(nodeGeo, tubeMat);
       marker.position.copy(p);
@@ -118,16 +118,16 @@ export class SearchOverlay {
     const cells = [];
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        if (grid[r][c] !== 3) cells.push([r, c]);
+        if (grid[r][c] !== 3 && grid[r][c] !== 6) cells.push([r, c]);
       }
     }
     if (cells.length === 0) return;
 
-    const geo = new THREE.BoxGeometry(TILE_SIZE * 0.96, 0.36, TILE_SIZE * 0.96);
+    const geo = new THREE.BoxGeometry(TILE_SIZE * 0.96, 0.55, TILE_SIZE * 0.96);
     const mat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
+      color: 0x334155,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.72,
       roughness: 0.9,
       depthWrite: false,
     });
@@ -135,7 +135,7 @@ export class SearchOverlay {
     const dummy = new THREE.Object3D();
 
     cells.forEach(([r, c], idx) => {
-      const p = this.city.gridToWorld(r, c, 0.28);
+      const p = this.city.gridToWorld(r, c, 0.34);
       dummy.position.copy(p);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();

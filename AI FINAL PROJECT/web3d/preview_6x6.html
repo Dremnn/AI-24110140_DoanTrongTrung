@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>T6 — Phố mẫu 6×6 (Photorealistic Preview)</title>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+          "@dgreenheck/ez-tree": "/vendor/ez-tree.es.js"
+        }
+      }
+    </script>
+    <style>
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #cfd9e2;
+        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      }
+      #viewport {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      .hud {
+        position: fixed;
+        top: 14px;
+        left: 14px;
+        z-index: 10;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(20, 24, 28, 0.72);
+        backdrop-filter: blur(8px);
+        color: #f1f5f9;
+        font-size: 12px;
+        box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+      }
+      .hud-title {
+        font-weight: 600;
+        font-size: 13px;
+        letter-spacing: 0.2px;
+        display: flex;
+        justify-content: space-between;
+        gap: 14px;
+      }
+      .hud-btns {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .hud-btn {
+        cursor: pointer;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        background: rgba(255, 255, 255, 0.08);
+        color: #e2e8f0;
+        padding: 5px 10px;
+        border-radius: 6px;
+        font-size: 12px;
+        transition: background 0.15s ease;
+      }
+      .hud-btn:hover { background: rgba(255, 255, 255, 0.18); }
+      .hud-btn.active {
+        background: #0284c7;
+        border-color: #38bdf8;
+        color: #fff;
+      }
+      .hud-meta {
+        display: flex;
+        gap: 12px;
+        color: #cbd5e1;
+        font-variant-numeric: tabular-nums;
+      }
+      .hud-meta b { color: #f8fafc; }
+      #loading {
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        background: rgba(207, 217, 226, 0.94);
+        color: #1e293b;
+        font-size: 14px;
+        font-weight: 500;
+        transition: opacity 0.25s ease;
+      }
+      #loading.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #loading-err {
+        color: #b91c1c;
+        max-width: 560px;
+        text-align: center;
+        font-size: 12px;
+        white-space: pre-wrap;
+      }
+      .spinner {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        border: 3px solid rgba(30, 41, 59, 0.2);
+        border-top-color: #0284c7;
+        animation: spin 0.8s linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+  </head>
+  <body>
+    <canvas id="viewport"></canvas>
+
+    <div class="hud">
+      <div class="hud-title">
+        <span>Phố mẫu 6×6 (24m × 24m)</span>
+        <span id="fps-readout">-- FPS</span>
+      </div>
+      <div class="hud-btns">
+        <button class="hud-btn" data-cam="aerial">Góc trên cao</button>
+        <button class="hud-btn" data-cam="eye">Tầm mắt 1.7m</button>
+        <button class="hud-btn" data-cam="iso">Góc 3/4 phố</button>
+      </div>
+      <div class="hud-meta">
+        <span>Ô chọn: <b id="tile-readout">—</b></span>
+        <span id="stats-readout">Draw: -- | Tri: --</span>
+      </div>
+    </div>
+
+    <div id="loading">
+      <div class="spinner" id="spinner"></div>
+      <div id="loading-text">Đang tải HDRI, PBR texture và model GLB…</div>
+      <div id="loading-err"></div>
+    </div>
+
+    <script type="module" src="/realistic/preview_6x6.js"></script>
+  </body>
+</html>

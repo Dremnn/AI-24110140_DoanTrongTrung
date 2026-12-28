@@ -9,7 +9,8 @@
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "@dgreenheck/ez-tree": "/vendor/ez-tree.es.js"
       }
     }
   </script>
@@ -23,7 +24,10 @@
     <aside class="hud-card dock-left">
       <div class="dock-title">
         <span class="brand">🤖 EcoBot 3D</span>
-        <span class="map-pill">24×24</span>
+        <span class="title-pills">
+          <span id="fps-pill" class="fps-pill">-- FPS</span>
+          <span id="map-size-pill" class="map-pill">—</span>
+        </span>
       </div>
 
       <div class="segmented" role="group" aria-label="Chế độ">
@@ -85,6 +89,7 @@
         <strong id="hud-robot-name">EcoBot-01</strong>
         <div class="icon-actions">
           <button id="btn-follow-cam" class="btn-icon" type="button" title="Camera bám theo Robot">🎥</button>
+          <button id="btn-eye-view" class="btn-icon" type="button" title="Góc tầm mắt 1.7m">👁</button>
           <button id="btn-top-view" class="btn-icon" type="button" title="Nhìn từ trên">⊞</button>
           <button id="btn-reset-cam" class="btn-icon" type="button" title="Góc nhìn 3/4">⌖</button>
           <button id="btn-toggle-stats" class="btn-icon" type="button" title="Thống kê & So sánh">📊</button>
@@ -152,6 +157,12 @@
       <span><i class="sw sw-charger"></i>Sạc</span>
       <span><i class="sw sw-trash"></i>Rác</span>
       <span><i class="sw sw-block"></i>Rào</span>
+    </div>
+    <!-- LOADING OVERLAY -->
+    <div id="loading-overlay" class="loading-overlay">
+      <div class="loading-spinner"></div>
+      <div id="loading-msg" class="loading-msg">Đang tải khu đô thị 3D tả thực…</div>
+      <div id="loading-err" class="loading-err"></div>
     </div>
   </div>
 

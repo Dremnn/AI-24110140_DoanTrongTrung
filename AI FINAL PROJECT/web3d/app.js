@@ -73,13 +73,35 @@ class TrashRobotApp {
     });
 
     this._bindUI();
+    this._statsTimer = setInterval(() => {
+      const s = this.city.getStats();
+      const el = $("fps-pill");
+      if (el && s.fps > 0) {
+        el.textContent = `${s.fps} FPS`;
+        el.title = `Draw: ${s.drawCalls} | Tri: ${(s.triangles / 1000).toFixed(1)}k`;
+      }
+    }, 500);
     this._init();
   }
 
   async _init() {
-    await this._loadAlgorithmCatalog();
-    await this._loadMap(FIXED_MAP_ID);
-    this._selectAlgorithm("AutoPipeline", "Auto 4 tầng", ALGO_COLORS.AutoPipeline);
+    window.__APP_READY__ = false;
+    try {
+      const loadingMsg = $("loading-msg");
+      if (loadingMsg) loadingMsg.textContent = "Đang tải HDRI, PBR texture và model GLB…";
+      await Promise.all([this._loadAlgorithmCatalog(), this.city.ready()]);
+      if (loadingMsg) loadingMsg.textContent = "Đang lắp ghép bản đồ khu đô thị…";
+      await this._loadMap(FIXED_MAP_ID);
+      this._selectAlgorithm("AutoPipeline", "Auto 4 tầng", ALGO_COLORS.AutoPipeline);
+      const ov = $("loading-overlay");
+      if (ov) ov.classList.add("hidden");
+      window.__APP_READY__ = true;
+    } catch (err) {
+      console.error("Init failed:", err);
+      const errEl = $("loading-err");
+      if (errEl) errEl.textContent = String(err && err.stack ? err.stack : err);
+      this._setStatus("Lỗi tải tài nguyên 3D");
+    }
   }
 
   async _loadAlgorithmCatalog() {
@@ -166,6 +188,8 @@ class TrashRobotApp {
     const res = await fetch(`/api/maps/${encodeURIComponent(mapId)}`);
     this.mapData = await res.json();
     this.mapId = this.mapData.id;
+    const sizePill = $("map-size-pill");
+    if (sizePill) sizePill.textContent = `${this.mapData.rows}×${this.mapData.cols}`;
     this.roadblocks = [];
     this.discoveredRoadblocks = [];
     this._syncRoadblockCount();
@@ -177,6 +201,8 @@ class TrashRobotApp {
     this._populateTrashSelect();
     this.city.loadMap(this.mapData);
     this.entities.buildFromMap(this.mapData);
+    this.entities.setRoadblocks(this.roadblocks);
+    this.entities.setSimulationControlsAgents(false);
     this.entities.highlightSelectedTrash(this.selectedTrashId);
     this._buildMultiRobotHud();
     this._resetHudToInitial();
@@ -277,6 +303,7 @@ class TrashRobotApp {
       this.roadblocks = [];
       this.discoveredRoadblocks = [];
       this.city.setRoadblocks([]);
+      this.entities.setRoadblocks([]);
       this._syncRoadblockCount();
       this._setStatus("Đã xóa rào chắn");
     });
@@ -310,6 +337,12 @@ class TrashRobotApp {
       this.followCam = false;
       $("btn-follow-cam").classList.remove("active");
       this.city.resetCamera();
+    });
+
+    $("btn-eye-view").addEventListener("click", () => {
+      this.followCam = false;
+      $("btn-follow-cam").classList.remove("active");
+      this.city.setEyeView();
     });
 
     $("btn-top-view").addEventListener("click", () => {
@@ -385,6 +418,7 @@ class TrashRobotApp {
     }
     this.discoveredRoadblocks = [...this.roadblocks];
     this.city.setRoadblocks(this.roadblocks);
+    this.entities.setRoadblocks(this.roadblocks);
     this._syncRoadblockCount();
 
     if (this._isRunning() && !this.replanning) {
@@ -516,6 +550,8 @@ class TrashRobotApp {
     if (resetVisuals && this.mapData) {
       this.overlay.clear();
       this.city.setRoadblocks(this.roadblocks);
+      this.entities.setRoadblocks(this.roadblocks);
+      this.entities.setSimulationControlsAgents(false);
       this.discoveredRoadblocks = [...this.roadblocks];
       this.entities.setSensorRingVisible(false);
       this.entities.setMultiRobotMode(false);
@@ -611,6 +647,7 @@ class TrashRobotApp {
       this._applyFogFrame(res.fog_frames, 0);
     }
     if (res.algorithm === "AlphaBeta" && res.initial_agents) {
+      this.entities.setSimulationControlsAgents(true);
       this.entities.setDynamicAgents(res.initial_agents);
     }
 
@@ -662,6 +699,7 @@ class TrashRobotApp {
       this._applyFogFrame(res.fog_frames, 0);
     }
     if ((res.algorithm === "AlphaBeta" || res.algorithm === "AutoPipeline") && res.initial_agents) {
+      this.entities.setSimulationControlsAgents(true);
       this.entities.setDynamicAgents(res.initial_agents);
     }
     if (res.optimization) {
@@ -698,6 +736,7 @@ class TrashRobotApp {
           }
         }
         this.city.setRoadblocks(this.discoveredRoadblocks);
+        this.entities.setRoadblocks(this.discoveredRoadblocks);
       }
       if (ff.replanned) {
         this._appendLog(`[${ff.step}] Phát hiện vật cản ẩn → Replan`, "charge");
@@ -741,6 +780,7 @@ class TrashRobotApp {
       const path = this.singleResult.path;
       if (this.moveIdx >= path.length - 1) {
         this.playState = "done";
+        this.entities.setSimulationControlsAgents(false);
         $("btn-pause").disabled = true;
         if (this.selectedTrashId) this.entities.setCollectedIds([this.selectedTrashId]);
         this.entities.triggerRobotPulse(null, "#10b981");
@@ -796,6 +836,7 @@ class TrashRobotApp {
           this._animateAgentsAtFrame(this.missionResult.agent_frames, tl.length - 1, tl.length - 1, 1);
         }
         this.playState = "done";
+        this.entities.setSimulationControlsAgents(false);
         $("btn-pause").disabled = true;
         const sm = this.missionResult.summary;
         this._setStatus(`${algo}: ${sm.completed ? "Hoàn tất" : "Bị chặn"}`);

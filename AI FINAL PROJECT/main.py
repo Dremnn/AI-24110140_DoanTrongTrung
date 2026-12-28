@@ -59,6 +59,14 @@ class APIHandler(SimpleHTTPRequestHandler):
         ".html": "text/html; charset=utf-8",
         ".json": "application/json; charset=utf-8",
         ".svg": "image/svg+xml",
+        ".glb": "model/gltf-binary",
+        ".gltf": "model/gltf+json; charset=utf-8",
+        ".bin": "application/octet-stream",
+        ".hdr": "application/octet-stream",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
     }
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -67,13 +75,30 @@ class APIHandler(SimpleHTTPRequestHandler):
     def guess_type(self, path: str) -> str:
         _, ext = os.path.splitext(path)
         ext = ext.lower()
-        if ext in (".js", ".mjs"):
-            return "application/javascript; charset=utf-8"
-        if ext == ".css":
-            return "text/css; charset=utf-8"
-        if ext == ".html":
-            return "text/html; charset=utf-8"
+        overrides = {
+            ".js": "application/javascript; charset=utf-8",
+            ".mjs": "application/javascript; charset=utf-8",
+            ".css": "text/css; charset=utf-8",
+            ".html": "text/html; charset=utf-8",
+            ".glb": "model/gltf-binary",
+            ".gltf": "model/gltf+json; charset=utf-8",
+            ".bin": "application/octet-stream",
+            ".hdr": "application/octet-stream",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".png": "image/png",
+            ".webp": "image/webp",
+        }
+        if ext in overrides:
+            return overrides[ext]
         return super().guess_type(path)
+
+    def end_headers(self) -> None:
+        raw_path = getattr(self, "path", "") or ""
+        clean_path = raw_path.split("?", 1)[0].lower()
+        if clean_path in ("", "/") or clean_path.endswith((".html", ".js", ".mjs", ".css")):
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        super().end_headers()
 
     def log_message(self, format: str, *args: Any) -> None:
         return

@@ -6,6 +6,7 @@ Mô hình bản đồ lưới khu dân cư (GridMap):
 - 3: Nhà dân / công viên / tường (không đi qua được)
 - 4: Điểm tập kết rác / Depot (move_cost=1, battery_cost=1)
 - 5: Trạm sạc pin / Charger (move_cost=1, battery_cost=0)
+- 6: Ngoài bản đồ / Sông / Đồi (không đi qua được, không dựng ô đường/nhà)
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ RESTRICTED = 2
 BUILDING = 3
 DEPOT = 4
 CHARGER = 5
+OUTSIDE = 6
 
 DIRECTIONS: tuple[tuple[str, int, int], ...] = (
     ("UP", -1, 0),
@@ -40,6 +42,7 @@ DEFAULT_TILE_SPEC: dict[int, dict[str, Any]] = {
     BUILDING: {"name": "building", "label": "Nhà dân / Công viên", "walkable": False, "move_cost": None, "battery_cost": None},
     DEPOT: {"name": "depot", "label": "Điểm tập kết rác", "walkable": True, "move_cost": 1.0, "battery_cost": 1.0},
     CHARGER: {"name": "charger", "label": "Trạm sạc pin", "walkable": True, "move_cost": 1.0, "battery_cost": 0.0},
+    OUTSIDE: {"name": "outside", "label": "Ngoài bản đồ", "walkable": False, "move_cost": None, "battery_cost": None},
 }
 
 

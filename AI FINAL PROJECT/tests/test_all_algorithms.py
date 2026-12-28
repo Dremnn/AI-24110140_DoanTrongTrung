@@ -48,12 +48,24 @@ PREFAB_SPANS = {
 class TestFixedMapAndCore(unittest.TestCase):
     def test_single_flagship_map_valid_and_no_overlap(self) -> None:
         gm = GridMap.from_json(MAP_PATH)
-        self.assertEqual(gm.rows, 24)
-        self.assertEqual(gm.cols, 24)
+        self.assertEqual(gm.rows, 32)
+        self.assertEqual(gm.cols, 28)
         self.assertEqual(len(gm.robots), 2)
         self.assertEqual(len(gm.trash_points), 10)
         self.assertTrue(gm.hidden_obstacles)
         self.assertTrue(gm.dynamic_agents)
+
+        outside_cells = [
+            (r, c)
+            for r in range(gm.rows)
+            for c in range(gm.cols)
+            if gm.cell_type(r, c) == 6
+        ]
+        self.assertGreater(len(outside_cells), 100, "Map must be non-rectangular with OUTSIDE=6 cells")
+        for r, c in outside_cells:
+            self.assertFalse(gm.is_walkable(r, c))
+            self.assertEqual(gm.move_cost(r, c), float("inf"))
+            self.assertEqual(gm.battery_cost(r, c), float("inf"))
 
         for pos in gm.depots + gm.chargers + gm.hidden_obstacles:
             self.assertTrue(gm.is_walkable(*pos), f"non-walkable {pos}")
@@ -108,9 +120,9 @@ class TestAllAlgorithmsAndPipeline(unittest.TestCase):
             self.assertLessEqual(a["total_cost"], b["total_cost"])
             self.assertLessEqual(u["total_cost"], g["total_cost"])
 
-        b2 = run_single_target(self.gm, "BFS", target_id="T2")
-        u2 = run_single_target(self.gm, "UCS", target_id="T2")
-        a2 = run_single_target(self.gm, "AStar", target_id="T2")
+        b2 = run_single_target(self.gm, "BFS", target_id="T7")
+        u2 = run_single_target(self.gm, "UCS", target_id="T7")
+        a2 = run_single_target(self.gm, "AStar", target_id="T7")
         self.assertLess(b2["steps"], u2["steps"])
         self.assertLess(u2["total_cost"], b2["total_cost"])
         self.assertLessEqual(a2["nodes_expanded"], u2["nodes_expanded"])
@@ -178,20 +190,20 @@ class TestAllAlgorithmsAndPipeline(unittest.TestCase):
 
     def test_live_replan_from_state(self) -> None:
         rp_single = replan_from_state(
-            self.gm, "AStar", "single", [1, 5], 120.0, 0.0, target_id="T2", extra_blocked=[[1, 7]]
+            self.gm, "AStar", "single", [14, 6], 160.0, 0.0, target_id="T2", extra_blocked=[[14, 10]]
         )
         self.assertTrue(rp_single["found"])
-        self.assertNotIn([1, 7], rp_single["path"])
+        self.assertNotIn([14, 10], rp_single["path"])
 
         rp_mission = replan_from_state(
             self.gm,
             "AStar",
             "mission",
-            [1, 5],
-            120.0,
+            [14, 6],
+            160.0,
             20.0,
             remaining_trash_ids=["T2", "T3"],
-            extra_blocked=[[1, 7]],
+            extra_blocked=[[14, 10]],
         )
         self.assertTrue(rp_mission["completed"])
         self.assertEqual(rp_mission["summary"]["trash_collected"], 2)
@@ -301,9 +313,9 @@ class TestHTTPServerAPI(unittest.TestCase):
                 "map_id": MAP_ID,
                 "algo": "AStar",
                 "mode": "single",
-                "current_pos": [1, 5],
+                "current_pos": [14, 6],
                 "target_id": "T2",
-                "extra_blocked": [[1, 7]],
+                "extra_blocked": [[14, 10]],
             },
         )
         self.assertEqual(st, 200)
