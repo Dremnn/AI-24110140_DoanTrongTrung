@@ -374,7 +374,10 @@ export class EntitiesManager {
         const src = vehIdx % 2 === 0 ? cb?.priusGltf : cb?.yarisGltf;
         vehIdx += 1;
         if (src) {
-          grp.add(wrapToLength(src.scene.clone(true), 4.1, { groundY: 0, alignLongestAxis: "z" }));
+          const carWrap = wrapToLength(src.scene.clone(true), 4.1, { groundY: 0, alignLongestAxis: "z" });
+          // Both Prius & Yaris GLB fronts face local -Z, so rotate PI to align nose with +Z heading (atan2(dx, dz))
+          carWrap.rotation.y = Math.PI;
+          grp.add(carWrap);
         } else {
           const body = new THREE.Mesh(
             new THREE.BoxGeometry(1.7, 1.3, 3.6),
