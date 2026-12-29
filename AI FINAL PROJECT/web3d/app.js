@@ -747,14 +747,21 @@ class TrashRobotApp {
     this.appliedFogStep = Math.min(stepIdx, fogFrames.length - 1);
   }
 
-  _animateAgentsAtFrame(agentFrames, idx, nextIdx, alpha) {
+  _animateAgentsAtFrame(agentFrames, idx, nextIdx, alpha, dt = 0.016) {
     if (!agentFrames || agentFrames.length === 0) return;
-    const curFrame = agentFrames[Math.min(idx, agentFrames.length - 1)] || [];
-    const nxtFrame = agentFrames[Math.min(nextIdx, agentFrames.length - 1)] || curFrame;
+    const lastIdx = agentFrames.length - 1;
+    const curFrame = agentFrames[Math.min(idx, lastIdx)] || [];
+    const nxtFrame = agentFrames[Math.min(nextIdx, lastIdx)] || curFrame;
+    const prevFrame = agentFrames[Math.max(0, idx - 1)] || curFrame;
+    const afterFrame = agentFrames[Math.min(nextIdx + 1, lastIdx)] || nxtFrame;
     const nextById = new Map(nxtFrame.map((item) => [item[0], item[2]]));
+    const prevById = new Map(prevFrame.map((item) => [item[0], item[2]]));
+    const afterById = new Map(afterFrame.map((item) => [item[0], item[2]]));
     for (const [id, , pos] of curFrame) {
       const nxtPos = nextById.get(id) || pos;
-      this.entities.setAgentPose(id, pos, nxtPos, alpha);
+      const prevPos = prevById.get(id) || null;
+      const afterPos = afterById.get(id) || null;
+      this.entities.setAgentPose(id, pos, nxtPos, alpha, true, dt, prevPos, afterPos);
     }
   }
 

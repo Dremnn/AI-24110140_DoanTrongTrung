@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any, Iterable, Optional
 
 from algorithms.adversarial import alpha_beta_search, run_adversarial_episode
+from algorithms.adversarial.alpha_beta import commit_agent_patrol_step, next_agent_patrol_step
 from algorithms.complex_env import online_replan
 from algorithms.csp import backtracking_csp
 from algorithms.informed import astar, greedy_bfs, rbfs
@@ -1756,19 +1757,52 @@ def _run_auto_pipeline_mission(
 
             intended[rid] = (nxt, act)
 
-        # Advance dynamic agents
+        # Advance dynamic agents (tự tìm đường vòng né rào chắn, nhường giao lộ & không đâm robot bị kẹt đường)
         old_agent_pos = {a["pos"] for a in sim_agents}
+        vehicle_map = {a["pos"]: a for a in sim_agents if a["kind"] == "vehicle"}
+        ped_positions = {a["pos"] for a in sim_agents if a["kind"] == "pedestrian"}
+        active_robot_pos = {st["pos"] for st in robot_states.values() if not st["done"]}
+        claimed_vehicles: set[tuple[int, int]] = set()
         for ag in sim_agents:
             patrol = ag["patrol"]
             if len(patrol) <= 1:
                 continue
             if ag["kind"] == "pedestrian" and tick % 2 != 0:
                 continue
-            nxt_idx = (ag["idx"] + 1) % len(patrol)
-            cand = tuple(patrol[nxt_idx])
-            if grid_map.is_walkable(cand[0], cand[1], extra_blocked=known_blocked):
-                ag["idx"] = nxt_idx
-                ag["pos"] = cand
+            step = next_agent_patrol_step(ag, grid_map, known_blocked)
+            if step is None:
+                continue
+            cand, next_idx, used_detour = step
+            if cand in active_robot_pos:
+                occupied_now = {a["pos"] for a in sim_agents} | old_agent_pos
+                has_escape = any(
+                    grid_map.is_walkable(cand[0] + dr, cand[1] + dc, extra_blocked=known_blocked)
+                    and (cand[0] + dr, cand[1] + dc) not in occupied_now
+                    for _, dr, dc in DIRECTIONS
+                )
+                if not has_escape or grid_map.grid[cand[0]][cand[1]] in (4, 5):
+                    # Đổi hướng / đi vòng tránh robot đang bị kẹt trong hẻm hoặc tại Depot/Sạc
+                    ag["detour"] = []
+                    alt_step = next_agent_patrol_step(ag, grid_map, known_blocked | {cand})
+                    if alt_step is None:
+                        continue
+                    cand, next_idx, used_detour = alt_step
+                    if cand in active_robot_pos:
+                        continue
+            if ag["kind"] == "vehicle":
+                if cand in ped_positions or cand in claimed_vehicles:
+                    continue
+                other = vehicle_map.get(cand)
+                if other is not None and other is not ag:
+                    o_step = next_agent_patrol_step(other, grid_map, known_blocked, mutate=False)
+                    o_cand = o_step[0] if o_step is not None else other["pos"]
+                    if o_cand != ag["pos"]:
+                        continue
+                claimed_vehicles.add(cand)
+            elif ag["kind"] == "pedestrian":
+                ped_positions.discard(ag["pos"])
+                ped_positions.add(cand)
+            commit_agent_patrol_step(ag, cand, next_idx, used_detour)
         new_agent_pos = {a["pos"] for a in sim_agents}
 
         # Apply robot moves with anti-collision yield/sidestep

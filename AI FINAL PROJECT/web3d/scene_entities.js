@@ -59,6 +59,7 @@ export class EntitiesManager {
     this.ambientPedGroup = new THREE.Group();
     this.ambientPeds = [];
     this.mapAgents = [];
+    this.grid = [];
     this.simulationControlsAgents = false;
     this.blockedSet = new Set();
     this._currentRobotGrid = new Map(); // id -> "r,c"
@@ -79,6 +80,8 @@ export class EntitiesManager {
     });
 
     this._createTrashBins(mapData.trash_points || []);
+    this.grid = mapData.grid || [];
+    this.crosswalkSet = this._findCentralCrosswalks(this.grid);
     this.mapAgents = mapData.dynamic_agents || [];
     this.setDynamicAgents(this.mapAgents);
     this._buildAmbientPedestrians(mapData);
@@ -96,6 +99,18 @@ export class EntitiesManager {
       next.add(`${r},${c}`);
     }
     this.blockedSet = next;
+    for (const entry of this.agentMap.values()) {
+      if (entry.detourPath) {
+        const remainingBlocked = entry.detourPath
+          .slice(entry.detourIdx + 1)
+          .some((pt) => next.has(`${pt[0]},${pt[1]}`));
+        if (remainingBlocked) {
+          entry.detourPath = null;
+          entry.detourIdx = 0;
+          entry.detourTargetIdx = null;
+        }
+      }
+    }
   }
 
   _createRobot(robotData) {
@@ -278,9 +293,7 @@ export class EntitiesManager {
   }
 
   _buildAmbientPedestrians(mapData) {
-    while (this.ambientPedGroup.children.length > 0) {
-      this.ambientPedGroup.children.pop();
-    }
+    this.ambientPedGroup.clear();
     this.ambientPeds = [];
 
     const grid = mapData.grid || [];
@@ -289,42 +302,75 @@ export class EntitiesManager {
     const cb = this.city.cityBuilder;
     if (!cb?.pedManGltf && !cb?.pedWomanGltf) return;
 
-    // Closed sidewalk & park strolling loops at y = 0.15m (keeps ambient walkers on sidewalks/crosswalks!)
+    // Closed sidewalk & zebra-crosswalk routes: strictly walk along sidewalk curbs (±1.72m, y=0.15)
+    // and cross streets in straight lines directly across the 4 central zebra crosswalks (y=0.03).
     const candidateLoops = [
-      // Central park plaza loop (sidewalk perimeter around park_2x2 r=12..13, c=14..17)
+      // Tuyến 1: Đi vòng 4 góc ngã tư chính thẳng qua 4 vạch kẻ đường ngựa vằn
       [
-        [12, 14, 0.15, -1.2, -1.2],
-        [12, 17, 0.15, 1.2, -1.2],
-        [13, 17, 0.15, 1.2, 1.2],
-        [13, 14, 0.15, -1.2, 1.2],
+        [13, 11, 0.15, 1.72, 1.35],
+        [13, 12, 0.03, 0.0, 1.35],
+        [13, 13, 0.03, 0.0, 1.35],
+        [13, 14, 0.15, -1.35, 1.72],
+        [14, 14, 0.03, -1.35, 0.0],
+        [15, 14, 0.03, -1.35, 0.0],
+        [16, 14, 0.15, -1.35, -1.72],
+        [16, 13, 0.03, 0.0, -1.35],
+        [16, 12, 0.03, 0.0, -1.35],
+        [16, 11, 0.15, 1.35, -1.72],
+        [15, 11, 0.03, 1.35, 0.0],
+        [14, 11, 0.03, 1.35, 0.0],
       ],
-      // South-central park plaza loop
+      // Tuyến 2: Vỉa hè Công viên Đông-Bắc (r=12..13, c=14..17) & qua vạch kẻ đường Bắc
       [
-        [23, 16, 0.15, -1.2, -1.2],
-        [23, 17, 0.15, 1.2, -1.2],
-        [24, 17, 0.15, 1.2, 1.2],
-        [24, 16, 0.15, -1.2, 1.2],
+        [13, 14, 0.15, -1.72, 1.35],
+        [13, 17, 0.15, 1.72, 1.35],
+        [12, 17, 0.15, 1.72, -1.72],
+        [12, 14, 0.15, -1.72, -1.72],
+        [13, 14, 0.15, -1.72, 1.35],
+        [13, 13, 0.03, 0.0, 1.35],
+        [13, 12, 0.03, 0.0, 1.35],
+        [13, 11, 0.15, 1.72, 1.35],
+        [13, 12, 0.03, 0.0, 1.35],
+        [13, 13, 0.03, 0.0, 1.35],
       ],
-      // West apartment sidewalk loop
+      // Tuyến 3: Dọc vỉa hè đại lộ Tây (r=13 và r=16, c=6..11) & qua vạch kẻ đường Tây
       [
-        [10, 10, 0.15, 1.4, -1.4],
-        [10, 11, 0.15, 1.4, -1.4],
-        [13, 11, 0.15, 1.4, 1.4],
-        [13, 10, 0.15, 1.4, 1.4],
+        [13, 6, 0.15, -1.72, 1.72],
+        [13, 11, 0.15, 1.35, 1.72],
+        [14, 11, 0.03, 1.35, 0.0],
+        [15, 11, 0.03, 1.35, 0.0],
+        [16, 11, 0.15, 1.35, -1.72],
+        [16, 6, 0.15, -1.72, -1.72],
+        [16, 11, 0.15, 1.35, -1.72],
+        [15, 11, 0.03, 1.35, 0.0],
+        [14, 11, 0.03, 1.35, 0.0],
+        [13, 11, 0.15, 1.35, 1.72],
       ],
-      // Grand intersection crosswalk stroll (steps briefly down on zebra crosswalk!)
+      // Tuyến 4: Dọc vỉa hè Bắc-Nam phía Bắc (r=10..13, c=11 & c=14) & qua vạch kẻ đường Bắc
       [
-        [13, 11, 0.15, 1.5, 1.5],
-        [13, 14, 0.15, -1.5, 1.5],
-        [16, 14, 0.15, -1.5, -1.5],
-        [16, 11, 0.15, 1.5, -1.5],
+        [13, 11, 0.15, 1.72, 1.35],
+        [10, 11, 0.15, 1.72, -1.72],
+        [13, 11, 0.15, 1.72, 1.35],
+        [13, 12, 0.03, 0.0, 1.35],
+        [13, 13, 0.03, 0.0, 1.35],
+        [13, 14, 0.15, -1.72, 1.35],
+        [10, 14, 0.15, -1.72, -1.72],
+        [13, 14, 0.15, -1.72, 1.35],
+        [13, 13, 0.03, 0.0, 1.35],
+        [13, 12, 0.03, 0.0, 1.35],
       ],
-      // North peninsula park stroll
+      // Tuyến 5: Dọc vỉa hè đại lộ Đông-Tây phía Nam (r=16, c=6..11 & c=14..17) qua vạch kẻ đường Nam
       [
-        [6, 14, 0.15, -1.2, -1.2],
-        [6, 15, 0.15, 1.2, -1.2],
-        [7, 15, 0.15, 1.2, 1.2],
-        [7, 14, 0.15, -1.2, 1.2],
+        [16, 17, 0.15, 1.72, -1.72],
+        [16, 14, 0.15, -1.72, -1.35],
+        [16, 13, 0.03, 0.0, -1.35],
+        [16, 12, 0.03, 0.0, -1.35],
+        [16, 11, 0.15, 1.72, -1.35],
+        [16, 6, 0.15, -1.72, -1.72],
+        [16, 11, 0.15, 1.72, -1.35],
+        [16, 12, 0.03, 0.0, -1.35],
+        [16, 13, 0.03, 0.0, -1.35],
+        [16, 14, 0.15, -1.72, -1.35],
       ],
     ];
 
@@ -359,9 +405,7 @@ export class EntitiesManager {
   }
 
   setDynamicAgents(agents) {
-    while (this.agentsGroup.children.length > 0) {
-      this.agentsGroup.children.pop();
-    }
+    this.agentsGroup.clear();
     this.agentMap.clear();
 
     const cb = this.city.cityBuilder;
@@ -405,7 +449,51 @@ export class EntitiesManager {
       }
 
       const patrol = Array.isArray(ag.patrol) && ag.patrol.length > 0 ? ag.patrol : [ag.pos];
-      const pos = this.city.gridToWorld(ag.pos[0], ag.pos[1], 0.02);
+      // Tính phía vỉa hè hướng vào tâm khối phố cho NPC đi bộ (luôn bám sát 1 bên vỉa hè đồng nhất, không bao giờ nhảy sang bên kia đường)
+      let loopSide = 1;
+      let initOffX = 0;
+      let initOffZ = 0;
+      let initY = 0.02;
+      if (ag.kind === "pedestrian" && patrol.length >= 2) {
+        let sumR = 0;
+        let sumC = 0;
+        for (const pt of patrol) {
+          sumR += pt[0];
+          sumC += pt[1];
+        }
+        const cenR = sumR / patrol.length;
+        const cenC = sumC / patrol.length;
+        const p0 = patrol[0];
+        const p1 = patrol[1];
+        const pPrev = patrol[patrol.length - 1];
+        const ddc = p1[1] - p0[1];
+        const ddr = p1[0] - p0[0];
+        const dLen = Math.hypot(ddc, ddr) || 1;
+        const rx = -ddr / dLen;
+        const rz = ddc / dLen;
+        const toCenX = cenC - p0[1];
+        const toCenZ = cenR - p0[0];
+        loopSide = rx * toCenX + rz * toCenZ >= 0 ? 1 : -1;
+
+        const p2c = p0[1] - pPrev[1];
+        const p2r = p0[0] - pPrev[0];
+        const pLen = Math.hypot(p2c, p2r) || 1;
+        const prx = -p2r / pLen;
+        const prz = p2c / pLen;
+        const dot = rx * prx + rz * prz;
+        if (Math.abs(dot) < 0.1) {
+          initOffX = (rx + prx) * 1.82 * loopSide;
+          initOffZ = (rz + prz) * 1.82 * loopSide;
+        } else {
+          initOffX = rx * 1.82 * loopSide;
+          initOffZ = rz * 1.82 * loopSide;
+        }
+        initY = 0.16;
+      }
+
+      const pos = this.city.gridToWorld(ag.pos[0], ag.pos[1], initY);
+      pos.x += initOffX;
+      pos.z += initOffZ;
       grp.position.copy(pos);
       this.agentsGroup.add(grp);
 
@@ -414,9 +502,17 @@ export class EntitiesManager {
         kind: ag.kind,
         patrol,
         patrolIdx: 0,
+        dir: 1,
+        loopSide,
+        detourPath: null,
+        detourIdx: 0,
+        detourTargetIdx: null,
         progress: 0,
         speed: ag.kind === "vehicle" ? 1.35 : 0.62,
         yaw: 0,
+        waitTimer: 0,
+        curOffset: new THREE.Vector3(initOffX, 0, initOffZ),
+        curY: initY,
       });
     }
   }
@@ -425,9 +521,71 @@ export class EntitiesManager {
     this.setDynamicAgents(this.mapAgents);
   }
 
-  setAgentPose(id, fromGrid, toGrid, alpha = 1, smoothYaw = true) {
+  _edgeSidewalkOffset(gA, gB, dirSign = 1) {
+    const dx = gB[1] - gA[1];
+    const dz = gB[0] - gA[0];
+    const len = Math.hypot(dx, dz);
+    if (len < 0.01) return null;
+    const rx = -dz / len;
+    const rz = dx / len;
+    return { x: rx * 1.82 * dirSign, z: rz * 1.82 * dirSign };
+  }
+
+  _combineCornerOffset(offA, offB) {
+    if (!offA) return offB || { x: 0, z: 0 };
+    if (!offB) return offA;
+    const dot = offA.x * offB.x + offA.z * offB.z;
+    // Khi rẽ góc 90°, giao điểm hai mép vỉa hè chính là tổng hai vector pháp tuyến (offA + offB)
+    if (Math.abs(dot) < 0.2) {
+      return { x: offA.x + offB.x, z: offA.z + offB.z };
+    }
+    return offB;
+  }
+
+  setAgentPose(id, fromGrid, toGrid, alpha = 1, smoothYaw = true, dt = 0.016, prevGrid = null, afterGrid = null) {
     const entry = this.agentMap.get(id);
     if (!entry) return;
+
+    if (entry.kind === "pedestrian") {
+      const a = this.city.gridToWorld(fromGrid[0], fromGrid[1], 0.16);
+      const b = this.city.gridToWorld(toGrid[0], toGrid[1], 0.16);
+      const dirSign = (entry.loopSide || 1) * (entry.dir || 1);
+      const offCur = this._edgeSidewalkOffset(fromGrid, toGrid, dirSign);
+
+      let startPos;
+      let endPos;
+      if (offCur) {
+        const offPrev = prevGrid ? this._edgeSidewalkOffset(prevGrid, fromGrid, dirSign) : null;
+        const offAfter = afterGrid ? this._edgeSidewalkOffset(toGrid, afterGrid, dirSign) : null;
+        const startOff = this._combineCornerOffset(offPrev, offCur);
+        const endOff = this._combineCornerOffset(offCur, offAfter);
+        startPos = new THREE.Vector3(a.x + startOff.x, 0.16, a.z + startOff.z);
+        endPos = new THREE.Vector3(b.x + endOff.x, 0.16, b.z + endOff.z);
+        entry.curOffset = new THREE.Vector3(
+          startOff.x + (endOff.x - startOff.x) * alpha,
+          0,
+          startOff.z + (endOff.z - startOff.z) * alpha
+        );
+      } else {
+        const keepOff = entry.curOffset || new THREE.Vector3(0, 0, 0);
+        startPos = new THREE.Vector3(a.x + keepOff.x, 0.16, a.z + keepOff.z);
+        endPos = new THREE.Vector3(b.x + keepOff.x, 0.16, b.z + keepOff.z);
+      }
+
+      const basePos = new THREE.Vector3().lerpVectors(startPos, endPos, alpha);
+      const dx = endPos.x - startPos.x;
+      const dz = endPos.z - startPos.z;
+      if (Math.abs(dx) + Math.abs(dz) > 0.01) {
+        const targetYaw = Math.atan2(dx, dz);
+        const turnBlend = 1 - Math.exp(-14 * Math.min(Math.max(dt, 0), 0.1));
+        entry.yaw = smoothYaw ? lerpAngle(entry.yaw, targetYaw, turnBlend) : targetYaw;
+        entry.group.rotation.y = entry.yaw;
+      }
+      basePos.y += Math.abs(Math.sin(alpha * Math.PI * 2)) * 0.04;
+      entry.group.position.copy(basePos);
+      return;
+    }
+
     const a = this.city.gridToWorld(fromGrid[0], fromGrid[1], 0.02);
     const b = this.city.gridToWorld(toGrid[0], toGrid[1], 0.02);
     const basePos = new THREE.Vector3().lerpVectors(a, b, alpha);
@@ -436,21 +594,15 @@ export class EntitiesManager {
     const dz = b.z - a.z;
     if (Math.abs(dx) + Math.abs(dz) > 0.01) {
       const targetYaw = Math.atan2(dx, dz);
-      entry.yaw = smoothYaw ? lerpAngle(entry.yaw, targetYaw, 0.22) : targetYaw;
+      const turnBlend = 1 - Math.exp(-14 * Math.min(Math.max(dt, 0), 0.1));
+      entry.yaw = smoothYaw ? lerpAngle(entry.yaw, targetYaw, turnBlend) : targetYaw;
       entry.group.rotation.y = entry.yaw;
 
-      // Subtle right-hand lane offset for vehicles so two-way traffic looks realistic
-      if (entry.kind === "vehicle") {
-        const len = Math.hypot(dx, dz);
-        const rx = -dz / len;
-        const rz = dx / len;
-        basePos.x += rx * 0.55;
-        basePos.z += rz * 0.55;
-      }
-    }
-
-    if (entry.kind === "pedestrian") {
-      basePos.y += Math.abs(Math.sin(alpha * Math.PI * 2)) * 0.045;
+      const len = Math.hypot(dx, dz);
+      const rx = -dz / len;
+      const rz = dx / len;
+      basePos.x += rx * 0.55;
+      basePos.z += rz * 0.55;
     }
     entry.group.position.copy(basePos);
   }
@@ -568,17 +720,208 @@ export class EntitiesManager {
     }
   }
 
-  _isTileBlockedForAgent(gridCoord) {
+  _isRoadWalkable(r, c) {
+    const rows = this.grid.length;
+    const cols = rows > 0 ? this.grid[0].length : 0;
+    if (r < 0 || r >= rows || c < 0 || c >= cols) return false;
+    const cell = this.grid[r][c];
+    if (cell === 3 || cell === 6) return false;
+    return !this.blockedSet.has(`${r},${c}`);
+  }
+
+  _findCentralCrosswalks(grid) {
+    const rows = grid.length;
+    const cols = rows > 0 ? grid[0].length : 0;
+    const isRoad = (r, c) => r >= 0 && r < rows && c >= 0 && c < cols && grid[r][c] === 0;
+    let interR = Math.floor(rows / 2) - 1;
+    let interC = Math.floor(cols / 2) - 1;
+    outer: for (let r = 2; r < rows - 3; r++) {
+      for (let c = 2; c < cols - 3; c++) {
+        if (
+          isRoad(r, c) && isRoad(r, c + 1) && isRoad(r + 1, c) && isRoad(r + 1, c + 1) &&
+          isRoad(r - 1, c) && isRoad(r - 1, c + 1) && isRoad(r + 2, c) && isRoad(r + 2, c + 1) &&
+          isRoad(r, c - 1) && isRoad(r + 1, c - 1) && isRoad(r, c + 2) && isRoad(r + 1, c + 2)
+        ) {
+          interR = r;
+          interC = c;
+          break outer;
+        }
+      }
+    }
+    const marked = new Set();
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const horizontal = (r === interR - 1 || r === interR + 2) && (c === interC || c === interC + 1);
+        const vertical = (c === interC - 1 || c === interC + 2) && (r === interR || r === interR + 1);
+        if ((horizontal || vertical) && isRoad(r, c)) marked.add(`${r},${c}`);
+      }
+    }
+    return marked;
+  }
+
+  _getPedestrianSideOffset(fromGrid, toGrid, normalX, normalZ, dirSign = 1) {
+    // Luôn bám sát mép vỉa hè theo phía đồng nhất của vòng tuần tra (kể cả khi qua góc vạch kẻ đường)
+    const sideR = Math.round(normalZ * dirSign);
+    const sideC = Math.round(normalX * dirSign);
+    if (this.grid[fromGrid[0] + sideR]?.[fromGrid[1] + sideC] === 3 || this.grid[toGrid[0] + sideR]?.[toGrid[1] + sideC] === 3) {
+      return { x: normalX * 1.82 * dirSign, z: normalZ * 1.82 * dirSign };
+    }
+    return { x: normalX * 1.68 * dirSign, z: normalZ * 1.68 * dirSign };
+  }
+
+  _getAgentStepPair(entry) {
+    const patrol = entry.patrol || [];
+    const len = patrol.length;
+    const dir = entry.dir || 1;
+    if (entry.detourPath && entry.detourIdx < entry.detourPath.length - 1) {
+      const cur = entry.detourPath[entry.detourIdx];
+      const nxt = entry.detourPath[entry.detourIdx + 1];
+      const prev = entry.detourIdx > 0 ? entry.detourPath[entry.detourIdx - 1] : null;
+      const after =
+        entry.detourIdx + 2 < entry.detourPath.length
+          ? entry.detourPath[entry.detourIdx + 2]
+          : entry.detourTargetIdx !== null && len > 1
+            ? patrol[((entry.detourTargetIdx + dir) % len + len) % len]
+            : null;
+      return { cur, nxt, prev, after, onDetour: true };
+    }
+    const curIdx = ((entry.patrolIdx % len) + len) % len;
+    const nxtIdx = len > 1 ? ((entry.patrolIdx + dir) % len + len) % len : curIdx;
+    const prevIdx = len > 1 ? ((entry.patrolIdx - dir) % len + len) % len : curIdx;
+    const afterIdx = len > 1 ? ((entry.patrolIdx + 2 * dir) % len + len) % len : curIdx;
+    return {
+      cur: patrol[curIdx],
+      nxt: patrol[nxtIdx],
+      prev: patrol[prevIdx],
+      after: patrol[afterIdx],
+      onDetour: false,
+    };
+  }
+
+  _computeDetour(cur, patrol, fromIdx, dir = 1) {
+    if (!this.grid || this.grid.length === 0 || patrol.length < 2) return null;
+    const len = patrol.length;
+    const goalKeyToIdx = new Map();
+    const maxLookahead = Math.max(2, Math.min(Math.floor(len / 2), 6));
+    for (let offset = 2; offset <= maxLookahead; offset++) {
+      const idx = ((fromIdx + offset * dir) % len + len) % len;
+      const pt = patrol[idx];
+      if (!this._isRoadWalkable(pt[0], pt[1])) continue;
+      const key = `${pt[0]},${pt[1]}`;
+      if (!goalKeyToIdx.has(key)) {
+        goalKeyToIdx.set(key, idx);
+        if (goalKeyToIdx.size >= 3) break;
+      }
+    }
+    if (goalKeyToIdx.size === 0) return null;
+
+    const startKey = `${cur[0]},${cur[1]}`;
+    const q = [[cur[0], cur[1]]];
+    const parent = new Map([[startKey, null]]);
+    const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+
+    let head = 0;
+    while (head < q.length) {
+      const [r, c] = q[head++];
+      const curKey = `${r},${c}`;
+      if (curKey !== startKey && goalKeyToIdx.has(curKey)) {
+        const path = [];
+        let k = curKey;
+        while (k !== null) {
+          const [pr, pc] = k.split(",").map(Number);
+          path.push([pr, pc]);
+          k = parent.get(k);
+        }
+        path.reverse();
+        if (path.length >= 2) {
+          return { path, targetIdx: goalKeyToIdx.get(curKey) };
+        }
+      }
+      for (const [dr, dc] of dirs) {
+        const nr = r + dr;
+        const nc = c + dc;
+        const nk = `${nr},${nc}`;
+        if (!parent.has(nk) && this._isRoadWalkable(nr, nc)) {
+          parent.set(nk, curKey);
+          q.push([nr, nc]);
+        }
+      }
+    }
+    return null;
+  }
+
+  _isTileBlockedForAgent(gridCoord, selfId = null, selfKind = null, selfCur = null, selfWaitTimer = 0, selfProgress = 0) {
     const key = `${gridCoord[0]},${gridCoord[1]}`;
     if (this.blockedSet.has(key)) return true;
     for (const [rid, rKey] of this._currentRobotGrid.entries()) {
       const rb = this.robots.get(rid);
       if (rb?.group.visible && rKey === key) return true;
     }
+    if (selfKind === "vehicle" && selfWaitTimer < 1.5) {
+      const selfCurKey = selfCur ? `${selfCur[0]},${selfCur[1]}` : null;
+      const selfCommitted = selfProgress > 0.05;
+      for (const [otherId, other] of this.agentMap.entries()) {
+        if (otherId === selfId || other.kind !== "vehicle") continue;
+        const oPatrol = other.patrol;
+        if (!oPatrol || oPatrol.length === 0) continue;
+        const { cur: oCur, nxt: oNxt } = this._getAgentStepPair(other);
+        const oCurKey = `${oCur[0]},${oCur[1]}`;
+        const oNxtKey = `${oNxt[0]},${oNxt[1]}`;
+
+        // Xe đi ngược chiều nhau (head-on) đã có làn phải 0.55m nên tự tránh qua nhau, không dừng kẹt
+        if (selfCurKey && oCurKey === key && oNxtKey === selfCurKey) {
+          continue;
+        }
+        // Nếu xe khác đang đứng trên ô đích (chưa đi qua) -> nhường
+        if (oCurKey === key && other.progress < 0.85) return true;
+        // Nếu 2 xe cùng tranh 1 ô giao lộ: ưu tiên bất đối xứng (không bao giờ cả 2 cùng nhường)
+        if (oNxtKey === key) {
+          const otherCommitted = other.progress > 0.05;
+          if (otherCommitted && !selfCommitted) return true;
+          if (otherCommitted === selfCommitted && selfId > otherId) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  _isVehicleYieldingToNPC(entry, cur, nxt) {
+    if (entry.kind !== "vehicle") return false;
+    const a = this.city.gridToWorld(cur[0], cur[1], 0);
+    const b = this.city.gridToWorld(nxt[0], nxt[1], 0);
+    const fx = b.x - a.x;
+    const fz = b.z - a.z;
+    const fLen = Math.hypot(fx, fz);
+    if (fLen < 0.01) return false;
+    const ux = fx / fLen;
+    const uz = fz / fLen;
+    const carPos = entry.group.position;
+
+    const checkNpcPos = (npcPos) => {
+      const dx = npcPos.x - carPos.x;
+      const dz = npcPos.z - carPos.z;
+      const forward = dx * ux + dz * uz;
+      const lateral = Math.abs(dx * -uz + dz * ux);
+      return forward > -0.25 && forward < 4.6 && lateral < 1.95;
+    };
+
+    for (const other of this.agentMap.values()) {
+      if (other.kind === "pedestrian" && checkNpcPos(other.group.position)) {
+        return true;
+      }
+    }
+    for (const p of this.ambientPeds) {
+      if (checkNpcPos(p.group.position)) {
+        return true;
+      }
+    }
     return false;
   }
 
   update(elapsed, dt = 0.016) {
+    // Ignore long frame stalls so traffic and pedestrians do not jump through
+    // intersections or skip collision checks after the tab becomes active again.
+    dt = Math.min(Math.max(dt, 0), 0.05);
     for (const entry of this.trashMeshes.values()) {
       if (entry.halo.visible) {
         entry.halo.position.y = 2.05 + Math.sin(elapsed * 3.2) * 0.18;
@@ -595,23 +938,72 @@ export class EntitiesManager {
       }
     }
 
-    // Ambient closed-loop traffic with smooth 90° turns & roadblock/robot yielding when backend isn't overriding
+    // Ambient closed-loop traffic with automatic roadblock detouring & yielding
     if (!this.simulationControlsAgents) {
       for (const [id, entry] of this.agentMap.entries()) {
         const patrol = entry.patrol;
         if (!patrol || patrol.length < 2) continue;
-        const cur = patrol[entry.patrolIdx % patrol.length];
-        const nxt = patrol[(entry.patrolIdx + 1) % patrol.length];
-        if (!this._isTileBlockedForAgent(nxt)) {
+
+        let stepInfo = this._getAgentStepPair(entry);
+        let cur = stepInfo.cur;
+        let nxt = stepInfo.nxt;
+        const nxtKey = `${nxt[0]},${nxt[1]}`;
+
+        // Nếu ô phía trước bị rào chắn chặn -> tự tìm đường vòng BFS hoặc quay đầu
+        if (this.blockedSet.has(nxtKey)) {
+          if (stepInfo.onDetour) {
+            entry.detourPath = null;
+            entry.detourIdx = 0;
+            entry.detourTargetIdx = null;
+          }
+          const dir = entry.dir || 1;
+          const detour = this._computeDetour(cur, patrol, entry.patrolIdx, dir);
+          if (detour) {
+            entry.detourPath = detour.path;
+            entry.detourIdx = 0;
+            entry.detourTargetIdx = detour.targetIdx;
+            entry.progress = 0;
+          } else {
+            const revDir = -dir;
+            const len = patrol.length;
+            const revIdx = ((entry.patrolIdx + revDir) % len + len) % len;
+            const revPt = patrol[revIdx];
+            if (this._isRoadWalkable(revPt[0], revPt[1])) {
+              entry.dir = revDir;
+              entry.progress = 0;
+            }
+          }
+          stepInfo = this._getAgentStepPair(entry);
+          cur = stepInfo.cur;
+          nxt = stepInfo.nxt;
+        }
+
+        const blockedByTraffic = this._isTileBlockedForAgent(nxt, id, entry.kind, cur, entry.waitTimer || 0, entry.progress);
+        const yieldingToNpc = this._isVehicleYieldingToNPC(entry, cur, nxt);
+        if (!blockedByTraffic && !yieldingToNpc) {
+          entry.waitTimer = 0;
           entry.progress += dt * entry.speed;
           if (entry.progress >= 1) {
             entry.progress -= 1;
-            entry.patrolIdx = (entry.patrolIdx + 1) % patrol.length;
+            if (entry.detourPath) {
+              entry.detourIdx += 1;
+              if (entry.detourIdx >= entry.detourPath.length - 1) {
+                entry.patrolIdx = entry.detourTargetIdx ?? entry.patrolIdx;
+                entry.detourPath = null;
+                entry.detourIdx = 0;
+                entry.detourTargetIdx = null;
+              }
+            } else {
+              const len = patrol.length;
+              const dir = entry.dir || 1;
+              entry.patrolIdx = ((entry.patrolIdx + dir) % len + len) % len;
+            }
           }
+        } else if (blockedByTraffic) {
+          entry.waitTimer = (entry.waitTimer || 0) + dt;
         }
-        const cur2 = patrol[entry.patrolIdx % patrol.length];
-        const nxt2 = patrol[(entry.patrolIdx + 1) % patrol.length];
-        this.setAgentPose(id, cur2, nxt2, entry.progress, true);
+        const after = this._getAgentStepPair(entry);
+        this.setAgentPose(id, after.cur, after.nxt, entry.progress, true, dt, after.prev, after.after);
       }
     }
 
@@ -639,9 +1031,7 @@ export class EntitiesManager {
   }
 
   _clear() {
-    while (this.group.children.length > 0) {
-      this.group.children.pop();
-    }
+    this.group.clear();
     this.robots.clear();
     this.primaryRobotId = null;
     this.trashMeshes.clear();

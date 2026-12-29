@@ -1383,7 +1383,6 @@ export class RealisticCityBuilder {
         } else if (cell === 2) {
           roadMats.push({ x: p.x, y: 0, z: p.z });
           restrictedMats.push({ x: p.x, y: 0.012, z: p.z });
-          barrierMats.push({ x: p.x, y: 0, z: p.z - 1.35, ry: 0, sx: 0.72, sy: 0.72, sz: 0.72 });
         } else {
           roadMats.push({ x: p.x, y: 0, z: p.z });
         }
@@ -1717,7 +1716,7 @@ export class RealisticCityBuilder {
     // Dynamic parked cars tucked along open cell === 3 edge bays bordering cell === 0 (never hardcoded, never on cell 6!)
     const occupiedStruct = new Set();
     for (const st of mapData.structures || []) {
-      const sp = { apartment_2x2: [2, 2], villa_2x2: [2, 2], park_2x2: [2, 2], townhouse_1x2: [1, 2], minimart_1x2: [1, 2] }[st.prefab] || [1, 1];
+      const sp = { apartment_2x2: [2, 2], luxury_apt_2x2: [2, 2], villa_2x2: [2, 2], park_2x2: [2, 2], townhouse_1x2: [1, 2], minimart_1x2: [1, 2] }[st.prefab] || [1, 1];
       for (let rr = st.r; rr < st.r + sp[0]; rr++) {
         for (let cc = st.c; cc < st.c + sp[1]; cc++) occupiedStruct.add(`${rr},${cc}`);
       }

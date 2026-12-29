@@ -38,6 +38,7 @@ MAP_PATH = PROJECT_DIR / "maps" / "residential_city.json"
 MAP_ID = "residential_city"
 PREFAB_SPANS = {
     "apartment_2x2": (2, 2),
+    "luxury_apt_2x2": (2, 2),
     "villa_2x2": (2, 2),
     "park_2x2": (2, 2),
     "townhouse_1x2": (1, 2),
@@ -51,7 +52,7 @@ class TestFixedMapAndCore(unittest.TestCase):
         self.assertEqual(gm.rows, 32)
         self.assertEqual(gm.cols, 28)
         self.assertEqual(len(gm.robots), 2)
-        self.assertEqual(len(gm.trash_points), 10)
+        self.assertEqual(len(gm.trash_points), 14)
         self.assertTrue(gm.hidden_obstacles)
         self.assertTrue(gm.dynamic_agents)
 
@@ -142,19 +143,19 @@ class TestAllAlgorithmsAndPipeline(unittest.TestCase):
         for algo in ("HillClimbing", "SimulatedAnnealing"):
             res = run_full_mission(self.gm, algo)
             self.assertTrue(res["completed"])
-            self.assertEqual(res["summary"]["trash_collected"], 10)
+            self.assertEqual(res["summary"]["trash_collected"], 14)
 
     def test_csp_multi_robot(self) -> None:
         csp = MultiRobotCSP(self.gm)
         csp_res = backtracking_csp(csp)
         self.assertTrue(csp_res["solved"])
-        self.assertEqual(len(csp_res["assignment"]), 10)
+        self.assertEqual(len(csp_res["assignment"]), 14)
         for rb in self.gm.robots:
             self.assertGreater(len(csp_res["robot_tasks"][rb.id]), 0)
 
         mission = run_full_mission(self.gm, "BacktrackingCSP")
         self.assertTrue(mission["completed"])
-        self.assertEqual(mission["summary"]["trash_collected"], 10)
+        self.assertEqual(mission["summary"]["trash_collected"], 14)
 
     def test_complex_env_online_replan(self) -> None:
         single = run_single_target(self.gm, "OnlineReplan", target_id="T2")
@@ -167,7 +168,7 @@ class TestAllAlgorithmsAndPipeline(unittest.TestCase):
 
         mission = run_full_mission(self.gm, "OnlineReplan")
         self.assertTrue(mission["completed"])
-        self.assertEqual(mission["summary"]["trash_collected"], 10)
+        self.assertEqual(mission["summary"]["trash_collected"], 14)
 
     def test_adversarial_alpha_beta(self) -> None:
         single = run_single_target(self.gm, "AlphaBeta", target_id="T2")
@@ -179,12 +180,12 @@ class TestAllAlgorithmsAndPipeline(unittest.TestCase):
         self.assertTrue(mission["completed"])
         self.assertEqual(mission["collisions"], 0)
         self.assertGreaterEqual(mission["alpha_beta_calls"], 1)
-        self.assertEqual(mission["summary"]["trash_collected"], 10)
+        self.assertEqual(mission["summary"]["trash_collected"], 14)
 
     def test_auto_pipeline_four_layers(self) -> None:
         res = run_full_mission(self.gm, "AutoPipeline")
         self.assertTrue(res["completed"], res["message"])
-        self.assertEqual(res["summary"]["trash_collected"], 10)
+        self.assertEqual(res["summary"]["trash_collected"], 14)
         self.assertEqual(res["collisions"], 0)
         self.assertGreaterEqual(res["replan_count"], 1)
         self.assertTrue(res["csp_info"]["solved"])

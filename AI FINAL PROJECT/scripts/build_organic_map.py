@@ -59,6 +59,7 @@ ROW_SPANS: list[tuple[int, int]] = [
 
 PREFAB_SPANS = {
     "apartment_2x2": (2, 2),
+    "luxury_apt_2x2": (2, 2),
     "villa_2x2": (2, 2),
     "park_2x2": (2, 2),
     "townhouse_1x2": (1, 2),
@@ -114,12 +115,15 @@ def build_grid() -> list[list[int]]:
     set_rect(18, 18, 13, 19, ALLEY)
     set_rect(18, 18, 16, 17, RESTRICTED)
     set_rect(22, 22, 10, 18, ALLEY)
+    set_rect(22, 22, 13, 15, RESTRICTED)
+    set_rect(5, 5, 14, 15, RESTRICTED)
 
-    # Depots & Chargers
+    # Depots & Chargers (thêm trạm sạc khu Nam [25, 10])
     grid[14][2] = DEPOT
     grid[29][17] = DEPOT
     grid[2][13] = CHARGER
     grid[15][24] = CHARGER
+    grid[25][10] = CHARGER
 
     # Keep small outer tip rows cleanly as cell=3 buffer or outside
     return grid
@@ -193,7 +197,7 @@ def main() -> None:
     structures = choose_structures(grid)
 
     depots = [[14, 2], [29, 17]]
-    chargers = [[2, 13], [15, 24]]
+    chargers = [[2, 13], [15, 24], [25, 10]]
 
     robots = [
         {
@@ -227,6 +231,10 @@ def main() -> None:
         {"id": "T8", "pos": [20, 15], "weight": 20, "priority": 2, "label": "Giao lộ Công viên Nam"},
         {"id": "T9", "pos": [25, 11], "weight": 25, "priority": 3, "label": "Bán đảo Nam - Tây"},
         {"id": "T10", "pos": [25, 17], "weight": 20, "priority": 1, "label": "Bán đảo Nam - Đông"},
+        {"id": "T11", "pos": [2, 17], "weight": 20, "priority": 2, "label": "Cực Bắc - Đông"},
+        {"id": "T12", "pos": [11, 19], "weight": 15, "priority": 1, "label": "Hẻm Công viên Đông"},
+        {"id": "T13", "pos": [18, 15], "weight": 20, "priority": 3, "label": "Khu Biệt thự Trung tâm"},
+        {"id": "T14", "pos": [29, 13], "weight": 25, "priority": 2, "label": "Cực Nam - Tây"},
     ]
 
     # Hidden obstacles on multi-route avenues (never cutting off a peninsula)
@@ -235,6 +243,8 @@ def main() -> None:
         [9, 14],
         [20, 9],
         [18, 12],
+        [5, 13],
+        [25, 14],
     ]
 
     # Closed-loop circuits (every consecutive step including wrap-around is Manhattan distance 1 & walkable!)
@@ -257,6 +267,43 @@ def main() -> None:
         + [[r, 12] for r in range(19, 5, -1)]
     )
 
+    # V3: North Peninsula Loop (2,9)->(2,18)->(5,18)->(5,9)->(3,9)
+    v3_loop = (
+        [[2, c] for c in range(9, 19)]
+        + [[r, 18] for r in range(3, 6)]
+        + [[5, c] for c in range(17, 8, -1)]
+        + [[r, 9] for r in range(4, 2, -1)]
+    )
+    # V4: South Peninsula Loop (25,12)->(25,17)->(29,17)->(29,12)->(26,12)
+    v4_loop = (
+        [[25, c] for c in range(12, 18)]
+        + [[r, 17] for r in range(26, 30)]
+        + [[29, c] for c in range(16, 11, -1)]
+        + [[r, 12] for r in range(28, 25, -1)]
+    )
+
+    # P1: Vòng quanh khối Công viên & Biệt thự Đông-Trung tâm (r=11..14, c=13..19) - vỉa hè liên tục 4 mặt
+    p1_loop = (
+        [[11, c] for c in range(13, 20)]
+        + [[r, 19] for r in range(12, 15)]
+        + [[14, c] for c in range(18, 12, -1)]
+        + [[r, 13] for r in range(13, 11, -1)]
+    )
+    # P2: Vòng quanh cụm Nhà phố & Tạp hóa Tây (r=15..17, c=5..12) - vỉa hè liên tục 4 mặt
+    p2_loop = (
+        [[15, c] for c in range(5, 13)]
+        + [[r, 12] for r in range(16, 18)]
+        + [[17, c] for c in range(11, 4, -1)]
+        + [[16, 5]]
+    )
+    # P3: Vòng quanh cụm Công viên & Biệt thự Nam-Đông (r=22..25, c=13..18) - vỉa hè liên tục 4 mặt
+    p3_loop = (
+        [[22, c] for c in range(13, 19)]
+        + [[r, 18] for r in range(23, 26)]
+        + [[25, c] for c in range(17, 12, -1)]
+        + [[r, 13] for r in range(24, 22, -1)]
+    )
+
     dynamic_agents = [
         {
             "id": "V1",
@@ -271,16 +318,34 @@ def main() -> None:
             "patrol": v2_loop,
         },
         {
+            "id": "V3",
+            "kind": "vehicle",
+            "pos": v3_loop[0],
+            "patrol": v3_loop,
+        },
+        {
+            "id": "V4",
+            "kind": "vehicle",
+            "pos": v4_loop[0],
+            "patrol": v4_loop,
+        },
+        {
             "id": "P1",
             "kind": "pedestrian",
-            "pos": [11, 14],
-            "patrol": [[11, 14], [11, 15], [11, 16], [11, 15]],
+            "pos": p1_loop[0],
+            "patrol": p1_loop,
         },
         {
             "id": "P2",
             "kind": "pedestrian",
-            "pos": [17, 6],
-            "patrol": [[17, 6], [17, 7], [17, 8], [17, 7]],
+            "pos": p2_loop[0],
+            "patrol": p2_loop,
+        },
+        {
+            "id": "P3",
+            "kind": "pedestrian",
+            "pos": p3_loop[0],
+            "patrol": p3_loop,
         },
     ]
 

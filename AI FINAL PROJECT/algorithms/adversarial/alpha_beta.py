@@ -6,6 +6,7 @@ Vai trò trong T6: Mô phỏng tình huống robot tương tác với tác nhân
 from __future__ import annotations
 
 import math
+from collections import deque
 import time
 from typing import Any, Optional
 
@@ -94,23 +95,152 @@ def alpha_beta_search(
     }
 
 
+def _bfs_detour(
+    start: tuple[int, int],
+    patrol: list[Any],
+    from_idx: int,
+    direction: int,
+    grid_map: GridMap,
+    blocked: set[tuple[int, int]],
+) -> Optional[tuple[list[tuple[int, int]], int]]:
+    """Tìm đường vòng ngắn nhất qua BFS để xe/tác nhân né rào chắn quay lại tuyến tuần tra."""
+    n = len(patrol)
+    if n < 2:
+        return None
+    goals: dict[tuple[int, int], int] = {}
+    max_lookahead = max(2, min(n // 2, 6))
+    for offset in range(2, max_lookahead + 1):
+        idx = (from_idx + offset * direction) % n
+        pt = tuple(patrol[idx])
+        if grid_map.is_walkable(pt[0], pt[1], extra_blocked=blocked) and pt not in goals:
+            goals[pt] = idx
+            if len(goals) >= 3:
+                break
+    if not goals:
+        return None
+
+    q: deque[tuple[int, int]] = deque([start])
+    parent: dict[tuple[int, int], Optional[tuple[int, int]]] = {start: None}
+    while q:
+        r, c = q.popleft()
+        cur = (r, c)
+        if cur != start and cur in goals:
+            path: list[tuple[int, int]] = []
+            node: Optional[tuple[int, int]] = cur
+            while node is not None:
+                path.append(node)
+                node = parent[node]
+            path.reverse()
+            if len(path) >= 2:
+                return path, goals[cur]
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nxt = (r + dr, c + dc)
+            if nxt not in parent and grid_map.is_walkable(nxt[0], nxt[1], extra_blocked=blocked):
+                parent[nxt] = cur
+                q.append(nxt)
+    return None
+
+
+def next_agent_patrol_step(
+    ag: dict[str, Any],
+    grid_map: GridMap,
+    blocked: set[tuple[int, int]],
+    mutate: bool = True,
+) -> Optional[tuple[tuple[int, int], int, bool]]:
+    """
+    Tính ô kế tiếp cho tác nhân động; tự động tìm đường vòng hoặc quay đầu nếu gặp rào chắn.
+    Trả về (cand_pos, next_idx, used_detour) hoặc None nếu bị cô lập hoàn toàn.
+    """
+    patrol = ag.get("patrol") or []
+    n = len(patrol)
+    if n <= 1:
+        return None
+
+    detour: list[tuple[int, int]] = ag.get("detour") or []
+    if detour:
+        if all(grid_map.is_walkable(p[0], p[1], extra_blocked=blocked) for p in detour):
+            cand = tuple(detour[0])
+            target_idx = int(ag.get("detour_target_idx", ag["idx"]))
+            return cand, target_idx, True
+        if mutate:
+            ag["detour"] = []
+
+    direction = int(ag.get("dir", 1))
+    nxt_idx = (ag["idx"] + direction) % n
+    cand = tuple(patrol[nxt_idx])
+    if grid_map.is_walkable(cand[0], cand[1], extra_blocked=blocked):
+        return cand, nxt_idx, False
+
+    cur_pos = tuple(ag["pos"])
+    det = _bfs_detour(cur_pos, patrol, ag["idx"], direction, grid_map, blocked)
+    if det is not None:
+        path, target_idx = det
+        if mutate:
+            ag["detour"] = path[1:]
+            ag["detour_target_idx"] = target_idx
+        return path[1], target_idx, True
+
+    rev_dir = -direction
+    rev_idx = (ag["idx"] + rev_dir) % n
+    rev_cand = tuple(patrol[rev_idx])
+    if grid_map.is_walkable(rev_cand[0], rev_cand[1], extra_blocked=blocked):
+        if mutate:
+            ag["dir"] = rev_dir
+        return rev_cand, rev_idx, False
+    return None
+
+
+def commit_agent_patrol_step(
+    ag: dict[str, Any],
+    cand: tuple[int, int],
+    next_idx: int,
+    used_detour: bool,
+) -> None:
+    if used_detour:
+        detour: list[tuple[int, int]] = ag.get("detour") or []
+        if detour:
+            detour.pop(0)
+        if not detour:
+            ag["idx"] = next_idx
+            ag["detour"] = []
+    else:
+        ag["idx"] = next_idx
+    ag["pos"] = cand
+
+
 def _advance_agents(
     agents: list[dict[str, Any]],
     tick: int,
     grid_map: GridMap,
     blocked: set[tuple[int, int]],
 ) -> None:
+    vehicle_map = {tuple(a["pos"]): a for a in agents if a["kind"] == "vehicle"}
+    ped_positions = {tuple(a["pos"]) for a in agents if a["kind"] == "pedestrian"}
+    claimed_vehicles: set[tuple[int, int]] = set()
     for ag in agents:
         patrol = ag.get("patrol") or []
         if len(patrol) <= 1:
             continue
         if ag["kind"] == "pedestrian" and tick % 2 != 0:
             continue
-        nxt_idx = (ag["idx"] + 1) % len(patrol)
-        cand = tuple(patrol[nxt_idx])
-        if grid_map.is_walkable(cand[0], cand[1], extra_blocked=blocked):
-            ag["idx"] = nxt_idx
-            ag["pos"] = cand
+        step = next_agent_patrol_step(ag, grid_map, blocked)
+        if step is None:
+            continue
+        cand, next_idx, used_detour = step
+        if ag["kind"] == "vehicle":
+            if cand in ped_positions or cand in claimed_vehicles:
+                continue
+            other = vehicle_map.get(cand)
+            if other is not None and other is not ag:
+                o_step = next_agent_patrol_step(other, grid_map, blocked, mutate=False)
+                o_cand = o_step[0] if o_step is not None else tuple(other["pos"])
+                if o_cand != tuple(ag["pos"]):
+                    continue
+            claimed_vehicles.add(cand)
+        elif ag["kind"] == "pedestrian":
+            ped_positions.discard(tuple(ag["pos"]))
+            ped_positions.add(cand)
+        commit_agent_patrol_step(ag, cand, next_idx, used_detour)
 
 
 def run_adversarial_episode(

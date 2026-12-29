@@ -280,8 +280,15 @@ export class StreetBuilder {
 
     const curbTransforms = [];
     const sidewalkTransforms = [];
+    const alleyDividerTransforms = [];
+    const dummy = new THREE.Object3D();
     const markGeo = new THREE.PlaneGeometry(T, T);
     markGeo.rotateX(-Math.PI / 2);
+    const alleyDividerMat = new THREE.MeshStandardMaterial({
+      color: 0xe8c85a,
+      roughness: 0.92,
+      metalness: 0,
+    });
 
     const isRoad = (rr, cc) => rr >= 0 && rr < rows && cc >= 0 && cc < cols && grid[rr][cc] !== 3;
     const isLot = (rr, cc) => rr >= 0 && rr < rows && cc >= 0 && cc < cols && grid[rr][cc] === 3;
@@ -310,7 +317,10 @@ export class StreetBuilder {
         }
 
         // Road / alley surface tile
+        // Alley tiles get a small shoulder extension so narrow lanes read clearly
+        // between buildings while staying aligned with the existing grid.
         const tile = new THREE.Mesh(roadGeo, cell === 1 ? alleyMat : asphaltMat);
+        if (cell === 1) tile.scale.set(1.12, 1, 1.12);
         tile.position.set(p.x, 0, p.z);
         tile.receiveShadow = true;
         root.add(tile);
@@ -321,6 +331,14 @@ export class StreetBuilder {
         hit.userData = { kind: "tile", r, c, cell };
         root.add(hit);
         this.walkableHitMeshes.push(hit);
+
+        if (cell === 1) {
+          const northSouth = isRoad(r - 1, c) && grid[r - 1][c] === 1 || isRoad(r + 1, c) && grid[r + 1][c] === 1;
+          const eastWest = isRoad(r, c - 1) && grid[r][c - 1] === 1 || isRoad(r, c + 1) && grid[r][c + 1] === 1;
+          // A short yellow dash on the centerline of every alley tile marks
+          // the separation between the two travel directions.
+          alleyDividerTransforms.push({ x: p.x, y: 0.025, z: p.z, vertical: northSouth || !eastWest });
+        }
 
         // Road markings on main avenue (cols 2-3, rows 0-1 & 4-5) and intersection
         if (r === 1 && (c === 2 || c === 3)) {
@@ -354,12 +372,24 @@ export class StreetBuilder {
       }
     }
 
+    const alleyDashGeo = new THREE.BoxGeometry(0.09, 0.025, 0.92);
+    const alleyDashes = new THREE.InstancedMesh(alleyDashGeo, alleyDividerMat, alleyDividerTransforms.length);
+    alleyDashes.receiveShadow = true;
+    alleyDividerTransforms.forEach((tr, i) => {
+      dummy.position.set(tr.x, tr.y, tr.z);
+      dummy.rotation.set(0, tr.vertical ? 0 : Math.PI / 2, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      alleyDashes.setMatrixAt(i, dummy.matrix);
+    });
+    alleyDashes.instanceMatrix.needsUpdate = true;
+    root.add(alleyDashes);
+
     // Instanced sidewalk slabs (y = 0 to 0.15 m)
     const swGeo = new THREE.BoxGeometry(T, 0.15, T);
     const swInst = new THREE.InstancedMesh(swGeo, sidewalkMat, sidewalkTransforms.length);
     swInst.receiveShadow = true;
     swInst.castShadow = true;
-    const dummy = new THREE.Object3D();
     sidewalkTransforms.forEach((tr, i) => {
       dummy.position.set(tr.x, tr.y, tr.z);
       dummy.rotation.set(0, 0, 0);
