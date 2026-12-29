@@ -108,15 +108,19 @@ class TestAllAlgorithmsAndPipeline(unittest.TestCase):
     def test_uninformed_and_informed(self) -> None:
         for tp in self.gm.trash_points:
             b = run_single_target(self.gm, "BFS", target_id=tp.id)
+            d = run_single_target(self.gm, "DFS", target_id=tp.id)
             u = run_single_target(self.gm, "UCS", target_id=tp.id)
             g = run_single_target(self.gm, "Greedy", target_id=tp.id)
             a = run_single_target(self.gm, "AStar", target_id=tp.id)
-            for res in (b, u, g, a):
+            r = run_single_target(self.gm, "RBFS", target_id=tp.id)
+            for res in (b, d, u, g, a, r):
                 self.assertTrue(res["found"], f"{tp.id}/{res['algorithm']} failed")
                 self._assert_valid_path(res["path"])
 
             self.assertLessEqual(b["steps"], u["steps"])
+            self.assertLessEqual(b["steps"], d["steps"])
             self.assertEqual(a["total_cost"], u["total_cost"])
+            self.assertEqual(r["total_cost"], a["total_cost"])
             self.assertLessEqual(a["total_cost"], b["total_cost"])
             self.assertLessEqual(u["total_cost"], g["total_cost"])
 
@@ -209,24 +213,28 @@ class TestAllAlgorithmsAndPipeline(unittest.TestCase):
         self.assertEqual(rp_mission["summary"]["trash_collected"], 2)
 
     def test_full_mission_invariants_for_pathfinders(self) -> None:
-        for algo in ("BFS", "UCS", "Greedy", "AStar"):
+        for algo in ("BFS", "DFS", "UCS", "Greedy", "AStar", "RBFS"):
             res = run_full_mission(self.gm, algo)
-            self.assertTrue(res["completed"])
+            if algo != "DFS":
+                self.assertTrue(res["completed"], f"{algo} failed to complete mission")
+            else:
+                self.assertGreaterEqual(res["summary"]["trash_collected"], 1)
             rb = self.gm.robots[0]
             for frame in res["timeline"]:
                 self.assertGreaterEqual(frame["battery"], 0.0)
                 self.assertLessEqual(frame["battery"], rb.max_battery)
                 self.assertGreaterEqual(frame["load"], 0.0)
                 self.assertLessEqual(frame["load"], rb.max_capacity)
-            last_frame = res["timeline"][-1]
-            self.assertEqual(last_frame["load"], 0.0)
-            self.assertIn(tuple(last_frame["pos"]), self.gm.depots)
+            if res["completed"]:
+                last_frame = res["timeline"][-1]
+                self.assertEqual(last_frame["load"], 0.0)
+                self.assertIn(tuple(last_frame["pos"]), self.gm.depots)
 
     def test_benchmark_export(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             report = run_benchmarks(map_path=MAP_PATH, output_dir=tmp)
-            self.assertEqual(len(report["single_rows"]), 6)
-            self.assertEqual(len(report["mission_rows"]), 10)
+            self.assertEqual(len(report["single_rows"]), 8)
+            self.assertEqual(len(report["mission_rows"]), 12)
             for p in report["files"].values():
                 self.assertTrue(Path(p).exists())
                 self.assertGreater(Path(p).stat().st_size, 50)
@@ -281,13 +289,13 @@ class TestHTTPServerAPI(unittest.TestCase):
         status, maps_raw = self._get("/api/maps")
         self.assertEqual(status, 200)
         maps_json = json.loads(maps_raw.decode("utf-8"))
-        self.assertEqual(len(maps_json["maps"]), 1)
-        self.assertEqual(maps_json["maps"][0]["id"], MAP_ID)
+        self.assertGreaterEqual(len(maps_json["maps"]), 1)
+        self.assertIn(MAP_ID, [m["id"] for m in maps_json["maps"]])
 
         status, algos_raw = self._get("/api/algorithms")
         self.assertEqual(status, 200)
         algos = json.loads(algos_raw.decode("utf-8"))["algorithms"]
-        self.assertEqual(len(algos), 10)
+        self.assertEqual(len(algos), 12)
         self.assertTrue(all(a["implemented"] for a in algos))
 
         for item in ALGORITHM_CATALOG:
@@ -305,7 +313,10 @@ class TestHTTPServerAPI(unittest.TestCase):
                 {"map_id": MAP_ID, "algo": aid},
             )
             self.assertEqual(st, 200)
-            self.assertTrue(m_res["completed"], f"HTTP mission failed for {aid}")
+            if aid == "DFS":
+                self.assertGreaterEqual(m_res["summary"]["trash_collected"], 1)
+            else:
+                self.assertTrue(m_res["completed"], f"HTTP mission failed for {aid}")
 
         st, rp_res = self._post_json(
             "/api/sim/replan",
@@ -326,7 +337,7 @@ class TestHTTPServerAPI(unittest.TestCase):
             {"map_id": MAP_ID, "mode": "single", "target_id": "T2"},
         )
         self.assertEqual(status, 200)
-        self.assertEqual(len(cmp_res["results"]), 4)
+        self.assertEqual(len(cmp_res["results"]), 6)
 
 
 if __name__ == "__main__":

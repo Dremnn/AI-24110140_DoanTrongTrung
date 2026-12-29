@@ -614,6 +614,7 @@ export class RealisticCityBuilder {
     this.prototypes = {
       apartment_2x2: mergeObjectByMaterial(this._buildApartmentProto(aptGltf.scene, fireEscapeGltf.scene, acGltf.scene, "CHUNG CƯ HÒA BÌNH", "Số 14 • Khu Phố Xanh", "#2e3d35")),
       apartment_brick_2x2: mergeObjectByMaterial(this._buildApartmentProto(factoryGltf.scene, fireEscapeGltf.scene, acGltf.scene, "NHÀ Ở AN BÌNH", "Khu Đô Thị Xanh", "#3f302a", true)),
+      luxury_apt_2x2: mergeObjectByMaterial(this._buildLuxuryAptProto()),
       villa_2x2: mergeObjectByMaterial(this._buildVillaProto(aptGltf.scene, acGltf.scene)),
       minimart_1x2: mergeObjectByMaterial(this._buildRowShopProto(factoryGltf.scene, shutterGltf.scene, acGltf.scene, "TẠP HÓA MINH AN", "Nhu yếu phẩm 06h–22h", "#4a2c24", "#6b3328")),
       townhouse_1x2: mergeObjectByMaterial(this._buildRowHouseProto(aptGltf.scene, acGltf.scene)),
@@ -799,6 +800,102 @@ export class RealisticCityBuilder {
     awning.position.set(-1.55, 2.95, 3.02);
     grp.add(awning);
     grp.add(createSignboardMesh(title, subtitle, signHex, 2.9, 0.72, 1.38, 3.35, 3.16, 0));
+
+    return grp;
+  }
+
+  _buildLuxuryAptProto() {
+    // Chung cư cao cấp mô phỏng theo ảnh mẫu: thân trắng, đế & viền tầng xanh đậm, lõi thang máy vàng nổi bật ở giữa
+    const grp = new THREE.Group();
+    const w = 7.4;
+    const d = 5.6;
+    const baseH = 2.8;
+    const towerH = 11.4;
+    const totalH = baseH + towerH;
+
+    const tealMat = new THREE.MeshStandardMaterial({ color: 0x1b525c, roughness: 0.72, metalness: 0.08 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xeaf0f4, roughness: 0.65, metalness: 0.04 });
+    const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf4d03f, roughness: 0.58, metalness: 0.05 });
+    const roofCapMat = new THREE.MeshStandardMaterial({ color: 0xc86446, roughness: 0.78, metalness: 0.05 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x263c48, roughness: 0.18, metalness: 0.45 });
+    const balconyMat = new THREE.MeshStandardMaterial({ color: 0xd4dde2, roughness: 0.72, metalness: 0.05 });
+
+    // Đế 2 tầng màu xanh cổ vịt đậm
+    const podium = new THREE.Mesh(new THREE.BoxGeometry(w, baseH, d), tealMat);
+    podium.position.y = baseH / 2;
+    podium.castShadow = true;
+    podium.receiveShadow = true;
+    grp.add(podium);
+
+    // Thân tháp chính màu trắng (tầng 3..9)
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(w - 0.1, towerH, d - 0.12), whiteMat);
+    tower.position.y = baseH + towerH / 2;
+    tower.castShadow = true;
+    tower.receiveShadow = true;
+    grp.add(tower);
+
+    // Viền xanh ngang các tầng & viền mái trên cùng
+    for (let f = 1; f <= 6; f++) {
+      const band = new THREE.Mesh(new THREE.BoxGeometry(w - 0.02, 0.16, d - 0.04), tealMat);
+      band.position.y = baseH + f * (towerH / 6.2);
+      grp.add(band);
+    }
+    const topBand = new THREE.Mesh(new THREE.BoxGeometry(w + 0.06, 0.55, d + 0.06), tealMat);
+    topBand.position.y = totalH - 0.22;
+    topBand.castShadow = true;
+    grp.add(topBand);
+
+    // Mái bằng sáng màu bên trong viền
+    const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(w - 0.5, 0.14, d - 0.5), whiteMat);
+    roofDeck.position.y = totalH + 0.05;
+    grp.add(roofDeck);
+
+    // Lõi thang máy / cầu thang màu vàng nổi bật ở chính giữa mặt trước & nhô lên mái
+    const coreW = 1.65;
+    const coreH = towerH + 1.15;
+    const core = new THREE.Mesh(new THREE.BoxGeometry(coreW, coreH, d + 0.36), yellowMat);
+    core.position.set(0, baseH + coreH / 2 - 0.1, 0.12);
+    core.castShadow = true;
+    core.receiveShadow = true;
+    grp.add(core);
+
+    const coreCap = new THREE.Mesh(new THREE.BoxGeometry(coreW + 0.16, 0.22, d + 0.5), roofCapMat);
+    coreCap.position.set(0, baseH + coreH - 0.02, 0.12);
+    grp.add(coreCap);
+
+    // Ô cửa sổ ngang trên lõi vàng
+    for (let f = 0; f < 5; f++) {
+      const wy = baseH + 1.2 + f * 1.95;
+      const win = new THREE.Mesh(new THREE.BoxGeometry(coreW * 0.68, 0.58, d + 0.42), glassMat);
+      win.position.set(0, wy, 0.12);
+      grp.add(win);
+    }
+
+    // Các cột ban công & cửa sổ kính hai bên cánh (mặt trước & mặt sau)
+    const wingXs = [-2.95, -2.15, -1.35, 1.35, 2.15, 2.95];
+    for (const wx of wingXs) {
+      const baseWin = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.8, d + 0.08), glassMat);
+      baseWin.position.set(wx, baseH / 2 + 0.1, 0);
+      grp.add(baseWin);
+
+      const colWin = new THREE.Mesh(new THREE.BoxGeometry(0.48, towerH - 1.0, d + 0.04), glassMat);
+      colWin.position.set(wx, baseH + towerH / 2 - 0.15, 0);
+      grp.add(colWin);
+
+      for (let f = 0; f < 5; f++) {
+        const by = baseH + 0.9 + f * 1.9;
+        const bal = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.42, d + 0.24), balconyMat);
+        bal.position.set(wx, by, 0);
+        grp.add(bal);
+      }
+    }
+
+    // Cửa sổ đầu hồi 2 bên hông
+    for (const sz of [-1.2, 0, 1.2]) {
+      const sideWin = new THREE.Mesh(new THREE.BoxGeometry(w + 0.06, towerH - 1.4, 0.65), glassMat);
+      sideWin.position.set(0, baseH + towerH / 2 - 0.2, sz);
+      grp.add(sideWin);
+    }
 
     return grp;
   }
@@ -1195,7 +1292,8 @@ export class RealisticCityBuilder {
     root.add(water);
     waterMeshes.push({ mesh: water, texture: waterNormal });
 
-    this._addDistantSkyline(root, 152, 88);
+    const skylineRadius = Math.max(152, Math.hypot(rows, cols) * T * 0.62);
+    this._addDistantSkyline(root, skylineRadius, 88);
 
     // 2. Bucket tiles for instancing (strictly skip CELL_OUTSIDE = 6)
     const roadMats = [];
@@ -1448,6 +1546,7 @@ export class RealisticCityBuilder {
     const buckets = {
       apartment_2x2: [],
       apartment_brick_2x2: [],
+      luxury_apt_2x2: [],
       villa_2x2: [],
       minimart_1x2: [],
       townhouse_1x2: [],
@@ -1465,6 +1564,8 @@ export class RealisticCityBuilder {
       if (pl.prefab === "apartment_2x2") {
         const key = (pl.r + pl.c) % 2 === 0 ? "apartment_2x2" : "apartment_brick_2x2";
         buckets[key].push({ x: wp.x, y: 0.15, z: wp.z, ry: pl.rot });
+      } else if (pl.prefab === "luxury_apt_2x2") {
+        buckets.luxury_apt_2x2.push({ x: wp.x, y: 0.15, z: wp.z, ry: pl.rot });
       } else if (pl.prefab === "villa_2x2") {
         buckets.villa_2x2.push({ x: wp.x, y: 0.15, z: wp.z, ry: pl.rot });
       } else if (pl.prefab === "minimart_1x2") {
@@ -1481,6 +1582,8 @@ export class RealisticCityBuilder {
         treeBuckets[2 + ((pl.r + pl.c) % 2)].push({ x: wp.x + 1.8, y: 0.16, z: wp.z + 1.5, ry: rng() * Math.PI * 2, sx: 0.92, sy: 0.92, sz: 0.92 });
         benchMats.push({ x: wp.x + 1.1, y: 0.16, z: wp.z - 2.0, ry: pl.rot });
         shrubMats.push({ x: wp.x - 2.2, y: 0.16, z: wp.z + 1.9, ry: rng() * 6, sx: 1.0, sy: 0.95, sz: 1.0 });
+      } else if (pl.prefab === "grass_1x1") {
+        lawnMats.push({ x: wp.x, y: 0.16, z: wp.z, sx: 1.0, sz: 1.0 });
       } else if (pl.prefab === "pine_tall") {
         treeBuckets[0].push({ x: wp.x, y: 0.15, z: wp.z, ry: rng() * Math.PI * 2, sx: 0.95, sy: 1.08, sz: 0.95 });
       } else if (pl.prefab === "oak_wide") {

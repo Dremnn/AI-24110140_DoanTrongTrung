@@ -4,6 +4,8 @@ import { NATURE_PREFABS } from "/models/nature.js";
 export const PREFAB_REGISTRY = {
   ...BUILDING_PREFABS,
   ...NATURE_PREFABS,
+  luxury_apt_2x2: { spanR: 2, spanC: 2, create: BUILDING_PREFABS.apartment_2x2.create },
+  grass_1x1: { spanR: 1, spanC: 1, create: NATURE_PREFABS.bush_cluster.create },
 };
 
 function hashSeed(text) {

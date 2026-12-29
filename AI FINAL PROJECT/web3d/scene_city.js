@@ -23,7 +23,7 @@ export class CityScene3D {
     this.scene.background = new THREE.Color(0xc9d4df);
     this.scene.fog = new THREE.FogExp2(0xc9d4df, 0.0032);
 
-    this.camera = new THREE.PerspectiveCamera(45, w / h, 0.25, 520);
+    this.camera = new THREE.PerspectiveCamera(45, w / h, 0.25, 700);
     this.defaultCamPos = new THREE.Vector3(40, 48, 52);
     this.defaultTarget = new THREE.Vector3(0, 0, 0);
     this.camera.position.copy(this.defaultCamPos);
@@ -49,7 +49,7 @@ export class CityScene3D {
     this.controls.dampingFactor = 0.08;
     this.controls.maxPolarAngle = Math.PI * 0.492;
     this.controls.minDistance = 4;
-    this.controls.maxDistance = 195;
+    this.controls.maxDistance = 300;
 
     this._setupLights();
 

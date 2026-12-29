@@ -7,9 +7,11 @@ const FIXED_MAP_ID = "residential_city";
 const ALGO_COLORS = {
   AutoPipeline: "#10b981",
   BFS: "#38bdf8",
+  DFS: "#06b6d4",
   UCS: "#facc15",
   Greedy: "#2dd4bf",
   AStar: "#60a5fa",
+  RBFS: "#818cf8",
   HillClimbing: "#fb923c",
   SimulatedAnnealing: "#f472b6",
   BacktrackingCSP: "#a855f7",

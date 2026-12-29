@@ -23,12 +23,14 @@ from simulation.engine import run_full_mission, run_single_target
 DEFAULT_MAP_PATH = PROJECT_DIR / "maps" / "residential_city.json"
 DEFAULT_OUTPUT_DIR = PROJECT_DIR / "docs" / "benchmark_results"
 
-SINGLE_ALGOS = ("BFS", "UCS", "Greedy", "AStar", "OnlineReplan", "AlphaBeta")
+SINGLE_ALGOS = ("BFS", "DFS", "UCS", "Greedy", "AStar", "RBFS", "OnlineReplan", "AlphaBeta")
 MISSION_ALGOS = (
     "BFS",
+    "DFS",
     "UCS",
     "Greedy",
     "AStar",
+    "RBFS",
     "HillClimbing",
     "SimulatedAnnealing",
     "BacktrackingCSP",

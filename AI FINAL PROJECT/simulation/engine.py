@@ -1,7 +1,7 @@
 """
-Bộ điều phối mô phỏng bài toán T6 (Hỗ trợ đầy đủ 9 thuật toán thuộc 6 nhóm):
-- Nhóm 1 (Uninformed): BFS, UCS
-- Nhóm 2 (Informed): Greedy BFS, A*
+Bộ điều phối mô phỏng bài toán T6 (Hỗ trợ đầy đủ 11 thuật toán thuộc 6 nhóm):
+- Nhóm 1 (Uninformed): BFS, DFS, UCS
+- Nhóm 2 (Informed): Greedy BFS, A*, RBFS
 - Nhóm 3 (Local Search): Hill Climbing (2-opt), Simulated Annealing
 - Nhóm 4 (CSP): Backtracking + MRV + Forward Checking (đa robot)
 - Nhóm 5 (Complex Environment): Online Replanning + Fog of War
@@ -14,9 +14,9 @@ from typing import Any, Iterable, Optional
 from algorithms.adversarial import alpha_beta_search, run_adversarial_episode
 from algorithms.complex_env import online_replan
 from algorithms.csp import backtracking_csp
-from algorithms.informed import astar, greedy_bfs
+from algorithms.informed import astar, greedy_bfs, rbfs
 from algorithms.local_search import hill_climbing, simulated_annealing
-from algorithms.uninformed import bfs, ucs
+from algorithms.uninformed import bfs, dfs, ucs
 from core.entities import Robot, TrashPoint
 from core.grid_map import ACTION_DELTA, DIRECTIONS, OUTSIDE, GridMap
 from core.structures import SearchResult
@@ -26,20 +26,24 @@ DELTA_TO_ACTION = {delta: name for name, delta in ACTION_DELTA.items()}
 
 PATHFINDING_SOLVERS = {
     "BFS": bfs,
+    "DFS": dfs,
     "UCS": ucs,
     "Greedy": greedy_bfs,
     "AStar": astar,
+    "RBFS": rbfs,
 }
 
 ALGORITHMS = PATHFINDING_SOLVERS
 
 CANONICAL_NAMES: dict[str, str] = {
     "BFS": "BFS",
+    "DFS": "DFS",
     "UCS": "UCS",
     "GREEDY": "Greedy",
     "GREEDYBFS": "Greedy",
     "ASTAR": "AStar",
     "A*": "AStar",
+    "RBFS": "RBFS",
     "HILLCLIMBING": "HillClimbing",
     "HILL_CLIMBING": "HillClimbing",
     "SIMULATEDANNEALING": "SimulatedAnnealing",
@@ -77,6 +81,15 @@ ALGORITHM_CATALOG: list[dict[str, Any]] = [
         "tip": "Queue (FIFO) • Ít bước nhất, bỏ qua trọng số địa hình",
     },
     {
+        "id": "DFS",
+        "name": "DFS (Depth-First Search)",
+        "group": "Uninformed Search",
+        "implemented": True,
+        "mode": "both",
+        "color": "#06b6d4",
+        "tip": "Stack (LIFO) • Đi sâu từng nhánh trước khi quay lui, ít tốn bộ nhớ",
+    },
+    {
         "id": "UCS",
         "name": "UCS (Uniform-Cost Search)",
         "group": "Uninformed Search",
@@ -102,6 +115,15 @@ ALGORITHM_CATALOG: list[dict[str, Any]] = [
         "mode": "both",
         "color": "#60a5fa",
         "tip": "f(n)=g(n)+h(n) • Tối ưu chi phí và mở rộng ít nút hơn UCS",
+    },
+    {
+        "id": "RBFS",
+        "name": "RBFS (Recursive Best-First Search)",
+        "group": "Informed Search",
+        "implemented": True,
+        "mode": "both",
+        "color": "#818cf8",
+        "tip": "f_limit đệ quy • Tối ưu chi phí với bộ nhớ tuyến tính theo độ sâu",
     },
     {
         "id": "HillClimbing",
@@ -1994,9 +2016,9 @@ def compare_algorithms(
     mode_key = str(mode or "single").strip().lower()
     if algos is None:
         algo_list = (
-            ["BFS", "UCS", "Greedy", "AStar"]
+            ["BFS", "DFS", "UCS", "Greedy", "AStar", "RBFS"]
             if mode_key == "single"
-            else ["BFS", "UCS", "Greedy", "AStar", "HillClimbing", "SimulatedAnnealing"]
+            else ["BFS", "DFS", "UCS", "Greedy", "AStar", "RBFS", "HillClimbing", "SimulatedAnnealing"]
         )
     else:
         algo_list = list(algos)
